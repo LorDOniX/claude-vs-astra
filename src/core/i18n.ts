@@ -1,6 +1,19 @@
 const EN = {
   tagline: 'A hundred years without dawn',
   begin: 'Click to begin',
+  settings: 'Settings',
+  back: 'Back',
+  sens: 'Mouse sensitivity',
+  volume: 'Volume',
+  music: 'Music',
+  language: 'Language',
+  difficulty: 'Difficulty',
+  easy: 'gentle',
+  normal: 'normal',
+  hard: 'hard',
+  easySub: 'Foes are weaker and slower, no blow takes more than one heart.',
+  normalSub: 'The way the journey is meant to be walked.',
+  hardSub: 'Foes are tougher and rest less, the fallen return no health.',
   carryOn: 'Click to continue your journey',
   newGame: 'New journey',
   sureNew: 'Erase the saved journey? Click again',
@@ -20,6 +33,7 @@ const EN = {
     ['M', 'Sound'],
     ['Q', 'Graphics quality'],
     ['C', 'Lock or free the mouse'],
+    ['O', 'Settings (in the menu)'],
   ],
   guide: 'Guide',
   guideTips: [
@@ -105,6 +119,19 @@ const EN = {
 const CS: typeof EN = {
   tagline: 'Sto let bez úsvitu',
   begin: 'Kliknutím začni',
+  settings: 'Nastavení',
+  back: 'Zpět',
+  sens: 'Citlivost myši',
+  volume: 'Hlasitost',
+  music: 'Hudba',
+  language: 'Jazyk',
+  difficulty: 'Obtížnost',
+  easy: 'mírná',
+  normal: 'běžná',
+  hard: 'těžká',
+  easySub: 'Nepřátelé jsou slabší a pomalejší, žádná rána nebere víc než jeden život.',
+  normalSub: 'Tak, jak je cesta zamýšlená.',
+  hardSub: 'Nepřátelé víc vydrží a méně odpočívají, poražení nevracejí životy.',
   carryOn: 'Kliknutím pokračuj v cestě',
   newGame: 'Nová cesta',
   sureNew: 'Smazat uloženou cestu? Klikni znovu',
@@ -124,6 +151,7 @@ const CS: typeof EN = {
     ['M', 'Zvuk'],
     ['Q', 'Kvalita grafiky'],
     ['C', 'Zamknout / uvolnit myš'],
+    ['O', 'Nastavení (v menu)'],
   ],
   guide: 'Průvodce',
   guideTips: [
@@ -213,6 +241,7 @@ try {
 } catch {
   /* storage can be blocked */
 }
+document.documentElement.lang = lang;
 export const T = () => (lang === 'cs' ? CS : EN);
 export const tr = (k: Key): string => T()[k];
 export function toggleLang() {

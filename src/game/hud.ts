@@ -1,5 +1,5 @@
 import { T, tr, Key } from '../core/i18n';
-import type { Progress } from '../core/store';
+import type { Progress, Settings } from '../core/store';
 import { clamp } from '../core/util';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, id = '', cls = '', html = '') => {
@@ -35,6 +35,7 @@ export class Hud {
   private cross = el('div', 'cross', 'play', '<i></i>');
   private menu = el('div', 'menu', 'screen');
   private guide = el('div', 'guide', 'screen');
+  private options = el('div', 'options', 'screen');
   private dead = el('div', 'dead', 'screen');
   private win = el('div', 'win', 'screen');
   private toastEl = el('div', 'toast');
@@ -55,6 +56,8 @@ export class Hud {
   private titleKeys: [Key, Key] | null = null;
   private stats: [number, number, number] | null = null;
   quality = 'high';
+  settings: Settings = { sens: 1, volume: 0.8, music: 0.5, difficulty: 'normal' };
+  onSlide: (k: 'sens' | 'volume' | 'music', v: number) => void = () => {};
   saved: Progress | null = null;
   /** The player already clicked New journey once and is asked to confirm. */
   sure = false;
@@ -72,17 +75,59 @@ export class Hud {
       this.dead,
       this.win,
       this.menu,
+      this.options,
       this.toastEl,
       this.noticeEl,
     );
+    this.options.addEventListener('input', (e) => {
+      const i = e.target as HTMLInputElement,
+        k = i.dataset.set as 'sens' | 'volume' | 'music';
+      this.onSlide(k, Number(i.value) / 100);
+      i.nextElementSibling!.textContent = `${i.value} %`;
+    });
     this.texts();
+  }
+  private optionRows() {
+    const t = T(),
+      s = this.settings;
+    const slide = (k: 'sens' | 'volume' | 'music', name: string, min: number, max: number) => {
+      const v = Math.round(s[k] * 100);
+      return `<label>${name}</label><div><input type="range" data-set="${k}" min="${min}" max="${max}" step="5" value="${v}"><output>${v} %</output></div>`;
+    };
+    const pick = (name: string, act: string, now: string, list: [string, string][]) =>
+      `<label>${name}</label><div>${list.map(([id, l]) => `<button type="button" tabindex="-1" data-act="${act}:${id}" class="${id === now ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    return (
+      slide('sens', t.sens, 20, 300) +
+      slide('volume', t.volume, 0, 100) +
+      slide('music', t.music, 0, 100) +
+      pick(t.difficulty, 'diff', s.difficulty, [
+        ['easy', t.easy],
+        ['normal', t.normal],
+        ['hard', t.hard],
+      ]) +
+      `<span></span><p>${{ easy: t.easySub, normal: t.normalSub, hard: t.hardSub }[s.difficulty]}</p>` +
+      pick(t.quality, 'q', this.quality, [
+        ['low', t.low],
+        ['medium', t.medium],
+        ['high', t.high],
+      ]) +
+      pick(t.language, 'lang', document.documentElement.lang === 'cs' ? 'cs' : 'en', [
+        ['en', 'English'],
+        ['cs', 'Čeština'],
+      ])
+    );
+  }
+  showSettings(on: boolean) {
+    if (on) this.texts();
+    this.options.classList.toggle('show', on);
   }
 
   /** Rebuilds every label, used at start and after a language switch. */
   texts() {
     const t = T();
-    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'pause' ? t.resume : this.saved ? t.carryOn : t.begin}</div>${this.menuMode === 'title' && this.saved ? `<div class="place">${this.place(this.saved)}</div>` : ''}<div class="btns">${this.menuMode === 'title' && this.saved ? `<button type="button" tabindex="-1" data-act="new">${this.sure ? t.sureNew : t.newGame}</button>` : ''}<button id="mouse" data-act="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button></div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
+    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'pause' ? t.resume : this.saved ? t.carryOn : t.begin}</div>${this.menuMode === 'title' && this.saved ? `<div class="place">${this.place(this.saved)}</div>` : ''}<div class="btns">${this.menuMode === 'title' && this.saved ? `<button type="button" tabindex="-1" data-act="new">${this.sure ? t.sureNew : t.newGame}</button>` : ''}<button id="mouse" data-act="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button><button type="button" tabindex="-1" data-act="settings">${t.settings}<kbd>O</kbd></button></div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
     this.guide.innerHTML = `<h2>${t.guide}</h2><div class="rule"></div><div class="keys" style="margin-top:0">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><ul>${t.guideTips.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    this.options.innerHTML = `<h2>${t.settings}</h2><div class="rule"></div><div class="rows">${this.optionRows()}</div><button type="button" tabindex="-1" data-act="close">${t.back}<kbd>Esc</kbd></button>`;
     this.dead.innerHTML = `<h2>${t.dead}</h2><div class="rule"></div><p>${t.deadSub}</p>`;
     if (this.stats) this.showWin(...this.stats);
     if (this.noticeKey) this.noticeEl.textContent = tr(this.noticeKey);

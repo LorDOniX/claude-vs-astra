@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { Audio } from '../core/audio';
-import { Area, emptyLists, loadProgress, Progress, saveProgress } from '../core/store';
+import {
+  Area,
+  Difficulty,
+  DIFFICULTY,
+  emptyLists,
+  loadProgress,
+  loadSettings,
+  Progress,
+  saveProgress,
+  saveSettings,
+} from '../core/store';
 import { T, toggleLang, Key } from '../core/i18n';
 import { angleDelta, clamp, damp, lerp, smoothstep } from '../core/util';
 import { envTexture, materials, Mats, time } from '../gfx/materials';
@@ -128,6 +138,7 @@ export class Game implements Ctx {
   private fallen = emptyLists();
   private taken = emptyLists();
   private started = false;
+  settings = loadSettings();
   private guideOn = false;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -146,6 +157,8 @@ export class Game implements Ctx {
       /* ignore */
     }
     this.hud.quality = this.quality;
+    this.hud.settings = this.settings;
+    this.audio.levels(this.settings.volume, this.settings.music);
     this.post = new Post(this.r, QUALITY[this.quality].msaa);
     this.mats = materials();
     const env = envTexture(this.r);
@@ -161,6 +174,11 @@ export class Game implements Ctx {
     addEventListener('resize', () => this.resize());
     this.input();
     this.hud.saved = loadProgress();
+    this.hud.onSlide = (k, v) => {
+      this.settings[k] = v;
+      this.audio.levels(this.settings.volume, this.settings.music);
+      saveSettings(this.settings);
+    };
     this.hud.showMenu('title');
   }
 
@@ -188,6 +206,7 @@ export class Game implements Ctx {
       e.spawn(w, s.x, s.z, s.yaw ?? 0);
       e.group = s.group ?? '';
       e.id = i;
+      this.tune(e);
       this.enemies.push(e);
     }
     const P = this.player;
@@ -228,6 +247,10 @@ export class Game implements Ctx {
       hearts: this.taken,
       stats: this.stats,
     });
+  }
+  private tune(e: Enemy) {
+    const d = DIFFICULTY[this.settings.difficulty];
+    e.tune(d.hp, d.pause);
   }
   private forget() {
     saveProgress(null);
@@ -318,7 +341,10 @@ export class Game implements Ctx {
   }
   private cycleQuality() {
     const o: Q[] = ['high', 'medium', 'low'];
-    this.quality = o[(o.indexOf(this.quality) + 1) % 3];
+    this.setQuality(o[(o.indexOf(this.quality) + 1) % 3]);
+  }
+  private setQuality(q: Q) {
+    this.quality = q;
     this.scale = 1;
     this.hud.quality = this.quality;
     this.applyQuality();
@@ -381,6 +407,7 @@ export class Game implements Ctx {
         this.act(act);
         return;
       }
+      if (this.panel) return;
       if (this.mode === 'title' || this.mode === 'pause') {
         lock();
         this.begin();
@@ -401,6 +428,10 @@ export class Game implements Ctx {
     addEventListener('keydown', (e) => {
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
+      if (this.panel && ['Escape', 'KeyO', 'Enter'].includes(e.code)) {
+        this.openPanel(null);
+        return;
+      }
       this.keys.add(e.code);
       if (e.code === 'KeyL' && this.mode !== 'play') {
         toggleLang();
@@ -409,6 +440,8 @@ export class Game implements Ctx {
       if (e.code === 'KeyM') this.hud.toast(this.audio.toggleMute() ? T().soundOff : T().soundOn);
       if (e.code === 'KeyQ') this.cycleQuality();
       if (e.code === 'KeyC') this.toggleMouse();
+      if (e.code === 'KeyO' && (this.mode === 'title' || this.mode === 'pause')) this.openPanel('settings');
+      if (this.panel) return;
       if (e.code === 'KeyR' && (this.mode === 'pause' || (this.mode === 'ending' && this.endT > 5))) {
         if (this.mode === 'pause' && !this.sure) {
           this.sure = true;
@@ -447,11 +480,33 @@ export class Game implements Ctx {
       if (this.mode === 'play') this.pause();
     });
   }
+  private panel: 'settings' | null = null;
+  /** Shows a panel over the menu. The sound stays on in the settings, so the volume can be heard. */
+  private openPanel(p: 'settings' | null) {
+    this.panel = p;
+    this.hud.showSettings(p === 'settings');
+    if (this.mode === 'pause') this.audio.suspend(p !== 'settings');
+  }
+  private setDifficulty(d: Difficulty) {
+    this.settings.difficulty = d;
+    saveSettings(this.settings);
+    for (const e of this.enemies) this.tune(e);
+    this.hud.texts();
+  }
   private sure = false;
   /** Buttons of the menus. */
   private act(a: string) {
-    if (a === 'mouse') this.toggleMouse();
-    if (a === 'new') {
+    const [name, arg] = a.split(':');
+    if (name === 'mouse') this.toggleMouse();
+    if (name === 'settings') this.openPanel('settings');
+    if (name === 'close') this.openPanel(null);
+    if (name === 'diff') this.setDifficulty(arg as Difficulty);
+    if (name === 'q') this.setQuality(arg as Q);
+    if (name === 'lang' && document.documentElement.lang !== arg) {
+      toggleLang();
+      this.hud.texts();
+    }
+    if (name === 'new') {
       // a second click confirms that the saved journey may be overwritten
       if (!this.hud.sure) {
         this.hud.sure = true;
@@ -778,7 +833,7 @@ export class Game implements Ctx {
   hurtPlayer(dmg: number, from: THREE.Vector3) {
     const P = this.player;
     if (P.inv > 0 || !P.alive || this.mode !== 'play') return false;
-    P.hp -= dmg;
+    P.hp -= Math.min(dmg, DIFFICULTY[this.settings.difficulty].maxDmg);
     P.inv = 0.85;
     this.hurtK = 1;
     this.audio.hurt();
@@ -873,7 +928,7 @@ export class Game implements Ctx {
     this.persist();
     this.audio.note(784);
     const P = this.player;
-    if (P.hp < P.max)
+    if (P.hp < P.max && DIFFICULTY[this.settings.difficulty].healOnKill)
       this.after(() => {
         if (P.alive && P.hp < P.max) {
           P.hp++;
@@ -1014,6 +1069,7 @@ export class Game implements Ctx {
     if (!this.abbot) {
       this.abbot = new Abbot(this.mats, { x: 0, z: K.choirZ, r: K.choirR });
       this.abbot.spawn(k, 0, K.choirZ - 13, 0);
+      this.tune(this.abbot);
       this.enemies.push(this.abbot);
       this.abbot.onPhase = (n) => {
         if (n === 2) {
@@ -1178,7 +1234,7 @@ export class Game implements Ctx {
   }
   private movePlayer(dt: number, dt0: number) {
     const P = this.player,
-      sens = 0.0021;
+      sens = 0.0021 * this.settings.sens;
     if (!this.locked) {
       this.mdx += this.edgeX * 1100 * dt;
       this.mdy += this.edgeY * 600 * dt;

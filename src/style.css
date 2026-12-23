@@ -462,7 +462,7 @@ body {
 #mouse.on i {
   background: var(--gold);
 }
-#mouse kbd {
+#hud kbd {
   font: inherit;
   color: var(--gold);
   opacity: 0.8;
@@ -483,4 +483,58 @@ body {
 }
 #hud .show#notice {
   opacity: 1;
+}
+
+#hud button.on {
+  color: var(--ink);
+  background: var(--gold);
+  text-shadow: none;
+}
+#hud #mouse.on {
+  color: #f6ead2;
+  background: #0b0618b0;
+}
+#options {
+  background: #0b0618f2;
+  transition: opacity 0.2s;
+}
+#options h2 {
+  font: 600 2.6em var(--caps);
+  font-variant: small-caps;
+  letter-spacing: 0.1em;
+}
+.rows {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 0.9em 2em;
+  margin-bottom: 1.8em;
+  font-size: 1.15em;
+  text-align: left;
+}
+.rows label {
+  color: var(--gold);
+  text-align: right;
+}
+.rows div {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.rows p {
+  margin-top: -0.5em;
+  font-size: 0.92em;
+  opacity: 0.75;
+}
+#hud .rows button {
+  font-size: 1em;
+  padding: 0.25em 0.9em;
+}
+.rows input {
+  width: 17em;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+.rows output {
+  width: 4em;
 }

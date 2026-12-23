@@ -90,6 +90,17 @@ export abstract class Enemy {
   mid(k = 0.62) {
     return new THREE.Vector3(this.pos.x, this.obj.position.y + this.height * k, this.pos.z);
   }
+  private base = 0;
+  /** Length of the breaks between attacks; difficulty changes it. */
+  protected rest = 1;
+  /** Applies the difficulty and keeps the share of health the enemy has left. */
+  tune(hp: number, rest: number) {
+    this.base ||= this.max;
+    const left = this.hp / this.max;
+    this.max = Math.max(1, Math.round(this.base * hp));
+    this.hp = Math.ceil(this.max * left);
+    this.rest = rest;
+  }
   protected uniforms!: { uFlash: { value: THREE.Color }; uFade: { value: number } };
   abstract think(dt: number, c: Ctx): void;
   abstract hurt(dmg: number, from: THREE.Vector3, kind: Blow, c: Ctx): 'hit' | 'blocked' | 'riposte' | 'dead';
@@ -511,7 +522,7 @@ export class Humanoid extends Enemy {
       if (this.si >= list.length) {
         this.steps = null;
         this.attacking = false;
-        this.cool = this.nextCool();
+        this.cool = this.nextCool() * this.rest;
       }
     }
     return [s.pose, (s.k ?? 10) * this.rate];
@@ -732,7 +743,7 @@ export class Chorister extends Enemy {
           c.audio.note([392, 466, 587][this.shots % 3]);
           R.charge = 0;
           if (++this.shots % 3) this.cast = 0.42;
-          else this.cool = 1.9 + Math.random();
+          else this.cool = (1.9 + Math.random()) * this.rest;
         }
       } else if (this.cool <= 0 && d < 24 && !c.world.blocked(this.pos.x, this.pos.z, pl.x, pl.z)) {
         this.cast = 0.85;

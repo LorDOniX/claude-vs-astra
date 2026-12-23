@@ -21,6 +21,7 @@ export class Audio {
   intensity = 0;
   muted = false;
   volume = 0.8;
+  music = 0.5;
 
   start() {
     if (this.ctx) {
@@ -39,7 +40,7 @@ export class Audio {
     this.sfx.gain.value = 0.9;
     this.sfx.connect(this.master);
     this.mus = c.createGain();
-    this.mus.gain.value = 0.5;
+    this.mus.gain.value = this.music;
     this.mus.connect(this.master);
     const len = c.sampleRate * 2;
     this.noise = c.createBuffer(1, len, c.sampleRate);
@@ -76,6 +77,13 @@ export class Audio {
     const m = this.mood;
     this.mood = 'none';
     this.setMood(m);
+  }
+  levels(volume: number, music: number) {
+    this.volume = volume;
+    this.music = music;
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : volume, this.ctx.currentTime, 0.05);
+    this.mus.gain.setTargetAtTime(music, this.ctx.currentTime, 0.05);
   }
   toggleMute() {
     this.muted = !this.muted;
