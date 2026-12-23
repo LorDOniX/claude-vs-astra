@@ -23,6 +23,9 @@ npm run dev
 2. **Katedrála**: otoč kola, zopakuj melodii zvonů a poraz opata.
 3. **Popelavá koruna**: zapal tři sluneční ohniště na hřebeni nad lávou a svrhni Požírače slunce.
 
+Kdo nespěchá, potká po cestě lidi. Zlatý znak nad hlavou znamená, že mají co říct. Čtyři z nich dají vedlejší úkol
+za světlo, srdce navíc nebo amulet. Cíl úkolu ukazuje na kompasu modrý znak.
+
 ## Ovládání
 
 | Klávesa | Akce |
@@ -31,15 +34,34 @@ npm run dev
 | Shift | běh |
 | Mezerník | úskok, projde čepelí i rudým prstencem |
 | Levé tlačítko | úder mečem |
-| Pravé tlačítko nebo E | sluneční oheň |
+| Pravé tlačítko | sluneční oheň |
+| E | mluvit s člověkem, otevřít truhlu, jinak sluneční oheň |
 | Tab | průvodce |
 | L (v menu) | čeština / angličtina |
 | U | vylepšení postavy, kupuje se klávesami 1, 2 a 3 |
+| I | výbava |
 | O (v menu a v pauze) | nastavení |
 | Q | kvalita grafiky |
 | C | uzamknout nebo uvolnit myš |
 | M | zvuk |
 | Esc | pauza |
+
+### Ovladač
+
+Stačí ho připojit a stisknout tlačítko, nápovědy se přepnou samy. Názvy jsou z ovladače Xbox.
+
+| Ovladač | Akce |
+| --- | --- |
+| Levá páčka | pohyb, naplno běh |
+| Pravá páčka | rozhlížení |
+| RT nebo X | úder mečem |
+| LT nebo LB | sluneční oheň |
+| A nebo B | úskok, v menu potvrdit a zpět |
+| Y | mluvit, otevřít truhlu |
+| Křížek nahoru, vpravo | vylepšení, výbava |
+| View, Menu | průvodce, pauza |
+
+Vibrace se vypínají v nastavení. Fungují v Chromu a Edgi.
 
 ## Ukládání a nastavení
 
@@ -52,7 +74,25 @@ V nastavení je citlivost myši, celková hlasitost, hudba a obtížnost (mírn�
 ## Vylepšení
 
 Poražení nepřátelé pouštějí světlo. Meč, oheň i úskok mají tři stupně za 5, 8 a 12 světel a každý stupeň přidá novou
-vlastnost, například vlnu ze třetího úderu nebo výbuch ohně. Na všechno světlo za jednu cestu nestačí.
+vlastnost, například vlnu ze třetího úderu nebo výbuch ohně. Na všechno stačí světlo jen tomu, kdo hledá truhly a pomáhá lidem.
+
+## Výbava
+
+Truhly stojí stranou od cesty, některé hlídá trní, které spálí jen sluneční oheň. V ruce je jeden meč a na krku jeden amulet.
+
+| Meč | Boj |
+| --- | --- |
+| Meč úsvitu | vyvážený, s ním začínáš |
+| Trn | rychlejší a delší, slabší třetí úder |
+| Zvonolam | pomalý a těžký, každý úder prorazí kryt |
+| Žhavá čepel | zásahy vracejí oheň do ruky, trochu kratší |
+
+Amulety jednou zachrání před smrtí, léčí za odražené rány, rychleji vracejí dech nebo dobíjejí oheň za poražené.
+
+## Nová cesta plus a návštěvy
+
+Po dohrání jde začít znovu s vylepšeními, světlem i výbavou. Nepřátel je víc, vydrží víc a útočí rychleji, a to v každém dalším kole.
+Z menu jde také navštívit místo nebo bosse, kam ses už dostal(a). Uložená cesta přitom zůstane, jak je. U bossů se pamatuje nejlepší čas.
 
 ## Uzamčení myši
 
@@ -62,10 +102,11 @@ hra to pak oznámí a otáčí se najetím kurzoru k okraji obrazu. V Chromu a E
 
 ## Kde co je
 
-- `src/world`: údolí (`vale.ts`), katedrála (`keep.ts`), hřeben nad lávou (`crown.ts`), domy a stromy (`props.ts`), obloha
-- `src/actors`: meč a ruce (`viewmodel.ts`), postavy (`rig.ts`), nepřátelé a opat (`enemies.ts`), psi a Požírač slunce (`beasts.ts`)
-- `src/game`: průběh hry (`game.ts`), vylepšení (`upgrades.ts`), ukazatele na obrazovce (`hud.ts`)
+- `src/world`: údolí (`vale.ts`), katedrála (`keep.ts`), hřeben nad lávou (`crown.ts`), truhly a předměty úkolů (`finds.ts`), domy a stromy (`props.ts`), obloha
+- `src/actors`: meč a ruce (`viewmodel.ts`), postavy (`rig.ts`), lidé (`folk.ts`), nepřátelé a opat (`enemies.ts`), psi a Požírač slunce (`beasts.ts`)
+- `src/game`: průběh hry (`game.ts`), vylepšení (`upgrades.ts`), výbava (`gear.ts`), vedlejší úkoly (`side.ts`),
+  ovladač (`gamepad.ts`), ukazatele na obrazovce (`hud.ts`)
 - `src/gfx`: textury, materiály, částice, závěrečné zpracování obrazu
-- `src/core`: zvuk a hudba (`audio.ts`), texty (`i18n.ts`), uložený postup a nastavení (`store.ts`)
+- `src/core`: zvuk a hudba (`audio.ts`), texty (`i18n.ts`, rozhovory `tales.ts`), uložený postup a nastavení (`store.ts`)
 
 Písma Cinzel a EB Garamond mají licenci SIL OFL.
