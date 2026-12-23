@@ -2,16 +2,20 @@ import * as THREE from 'three';
 import { Audio } from '../core/audio';
 import {
   Area,
+  BossId,
   Difficulty,
   DIFFICULTY,
   emptyLists,
+  freshProgress,
   loadProgress,
+  loadRecords,
   loadSettings,
   Progress,
   saveProgress,
+  saveRecords,
   saveSettings,
 } from '../core/store';
-import { T, toggleLang, Key } from '../core/i18n';
+import { T, tales, toggleLang, Key, onPad } from '../core/i18n';
 import { angleDelta, clamp, damp, lerp, smoothstep } from '../core/util';
 import { envTexture, materials, Mats, time } from '../gfx/materials';
 import { flameMaterial, Particles, Rings, setPointScale } from '../gfx/fx';
@@ -20,12 +24,16 @@ import { GATE_Z, land, pathX, Vale } from '../world/vale';
 import { K, Keep } from '../world/keep';
 import { C, Crown, SunBrazier } from '../world/crown';
 import type { Bell, World } from '../world/world';
+import type { Chest, Token } from '../world/finds';
+import type { Folk } from '../actors/folk';
 import { ViewModel } from '../actors/viewmodel';
 import { Abbot, Blow, Chorister, Ctx, Enemy, Humanoid, StrikeResult } from '../actors/enemies';
 import { AshHound, Wyrm } from '../actors/beasts';
 import { phoenix } from '../actors/rig';
-import { Hud } from './hud';
-import { canBuy, noUps, Path, PATHS, power, price, Ups } from './upgrades';
+import { Gear, isCharm, isSword, Item, noGear, power } from './gear';
+import { clock, Hud, Panel } from './hud';
+import { SIDE, Side, sideOf, SIDES } from './side';
+import { canBuy, noUps, Path, PATHS, price, Ups } from './upgrades';
 
 type Quest =
   | ('bells' | 'enter')
@@ -68,7 +76,9 @@ const SUN = new THREE.Color(2.2, 1.1, 0.2),
   GOLD = new THREE.Color(2, 1.3, 0.5),
   BLUE = new THREE.Color(0.5, 1.1, 2.4),
   TEAL = new THREE.Color(0.4, 2, 1.5),
-  CRIM = new THREE.Color(2.2, 0.2, 0.35);
+  CRIM = new THREE.Color(2.2, 0.2, 0.35),
+  /** Edges of the foes in a later round of the journey. */
+  DUSK = new THREE.Color(1.1, 0.12, 0.9);
 
 export class Game implements Ctx {
   r: THREE.WebGLRenderer;
@@ -115,7 +125,22 @@ export class Game implements Ctx {
   stats = { kills: 0, hearts: 0, counters: 0 };
   light = 0;
   ups: Ups = noUps();
-  private pow = power(this.ups);
+  gear: Gear = noGear();
+  private pow = power(this.ups, this.gear);
+  /** Round of the journey, more than 0 in New journey plus. */
+  plus = 0;
+  /** Side quests: 1 while they last, 2 when over. People met are here as well. */
+  private side: Record<string, number> = {};
+  private opened = emptyLists();
+  private tokens = emptyLists();
+  private records = loadRecords();
+  /** Place of a visit from the menu; its progress is not saved. */
+  private visit: Area | BossId | null = null;
+  private fightT = 0;
+  private near: Folk | Chest | null = null;
+  private talk: { f: Folk; lines: () => string[]; i: number; shown: number; end: () => void } | null = null;
+  /** The feather has already saved the wayfarer since the last checkpoint. */
+  private rescued = false;
   private scorched = new Set<Enemy>();
   private shakeK = 0;
   private stop = 0;
@@ -192,6 +217,8 @@ export class Game implements Ctx {
     addEventListener('resize', () => this.resize());
     this.input();
     this.hud.saved = loadProgress();
+    this.oldReach(this.hud.saved);
+    this.hud.records = this.records;
     this.hud.onSlide = (k, v) => {
       this.settings[k] = v;
       this.audio.levels(this.settings.volume, this.settings.music);
@@ -219,19 +246,25 @@ export class Game implements Ctx {
     const area = this.areaOf(w);
     w.hearts.forEach((h, i) => (h.taken = this.taken[area].includes(i)));
     for (const [i, s] of w.spawns.entries()) {
-      if (this.fallen[area].includes(i)) continue;
+      if (this.fallen[area].includes(i) || (s.plus ?? 0) > this.plus) continue;
       const e =
         s.kind === 'chorister'
           ? new Chorister(this.mats)
           : s.kind === 'hound'
             ? new AshHound(this.mats)
-            : new Humanoid(this.mats, s.kind);
+            : new Humanoid(this.mats, s.kind, s.elite);
       e.spawn(w, s.x, s.z, s.yaw ?? 0);
       e.group = s.group ?? '';
       e.id = i;
       this.tune(e);
       this.enemies.push(e);
     }
+    w.chests.forEach((c, i) => this.opened[area].includes(i) && c.empty());
+    w.tokens.forEach((k, i) => this.tokens[area].includes(i) && k.finish());
+    this.near = null;
+    this.talk = null;
+    this.syncSides();
+    if (this.started) this.reach(area);
     const P = this.player;
     P.pos.set(w.start.x, w.ground(w.start.x, w.start.z), w.start.z);
     P.y = P.pos.y;
@@ -255,6 +288,7 @@ export class Game implements Ctx {
   }
   private save(x: number, z: number, yaw: number) {
     this.check = { x, z, yaw, hp: this.player.max };
+    this.rescued = false;
     this.persist();
   }
   private areaOf(w: World): Area {
@@ -262,7 +296,7 @@ export class Game implements Ctx {
   }
   /** Writes the progress. A boss fight is stored as the moment before it. */
   private persist() {
-    if (!this.started || this.mode === 'ending') return;
+    if (!this.started || this.visit || this.mode === 'ending') return;
     saveProgress({
       v: 1,
       area: this.areaOf(this.world),
@@ -276,16 +310,39 @@ export class Game implements Ctx {
       stats: this.stats,
       light: this.light,
       ups: this.ups,
+      gear: this.gear,
+      plus: this.plus,
+      side: this.side,
+      opened: this.opened,
+      tokens: this.tokens,
     });
+  }
+  /** Remembers a place, so that it can be visited from the menu. */
+  private reach(p: Area | BossId) {
+    if (this.visit || this.records.reached.includes(p)) return;
+    this.records.reached.push(p);
+    saveRecords(this.records);
+  }
+  /** A journey saved before the places were remembered. */
+  private oldReach(p: Progress | null) {
+    if (!p) return;
+    this.reach('vale');
+    if (p.area !== 'vale') this.reach('keep');
+    if (p.area === 'crown' || p.quest === 'last') this.reach('abbot');
+    if (p.area === 'crown') this.reach('crown');
+  }
+  private maxHp() {
+    return 6 + Object.values(this.taken).reduce((n, l) => n + l.length, 0) + (this.side.hammer === 2 ? 1 : 0);
   }
   private tune(e: Enemy) {
     const d = DIFFICULTY[this.settings.difficulty];
-    e.tune(d.hp, d.pause);
+    e.tune(d.hp * (1 + 0.35 * this.plus), d.pause * Math.pow(0.86, this.plus));
+    if (this.plus) e.tint(DUSK);
   }
   private setUps(u: Ups, light: number) {
     this.ups = u;
     this.light = light;
-    this.pow = power(u);
+    this.pow = power(u, this.gear);
     this.hud.ups = u;
     this.hud.light(light, canBuy(u, light));
   }
@@ -301,6 +358,23 @@ export class Game implements Ctx {
     this.persist();
     this.hud.texts();
   }
+  /** Takes a blade in the hand, or a charm; a worn charm is put down by the same call. */
+  private wear(i: Item) {
+    if (!this.gear.found.includes(i)) return;
+    if (isSword(i)) this.gear.sword = i;
+    else if (isCharm(i)) this.gear.charm = this.gear.charm === i ? null : i;
+    this.setGear(this.gear);
+    this.audio.clang();
+    this.persist();
+    this.hud.texts();
+  }
+  private setGear(g: Gear) {
+    this.gear = g;
+    this.pow = power(this.ups, g);
+    this.vm.rate = this.pow.rate;
+    this.vm.wield(g.sword);
+    this.hud.gear = g;
+  }
   private gain(n: number, from: THREE.Vector3) {
     if (!n) return;
     const could = canBuy(this.ups, this.light);
@@ -315,11 +389,16 @@ export class Game implements Ctx {
   /** Puts the world back into the state described by a save. */
   private load(p: Progress) {
     this.started = false;
+    this.plus = this.hud.plus = p.plus;
+    this.side = p.side;
+    this.opened = p.opened;
+    this.tokens = p.tokens;
+    this.setGear(p.gear);
     this.fallen = p.fallen;
     this.taken = p.hearts;
     this.stats = p.stats;
     this.setUps(p.ups, p.light);
-    this.player.max = 6 + Object.values(p.hearts).reduce((n, l) => n + l.length, 0);
+    this.player.max = this.maxHp();
     this.player.hp = this.player.max;
     this.quest = p.quest as Quest;
     this.vale.bells.forEach((b, i) => (b.rung = !!p.bells[i]));
@@ -365,6 +444,7 @@ export class Game implements Ctx {
     P.yaw = p.check.yaw;
     P.inv = 2;
     this.started = true;
+    this.reach(p.area);
     this.save(p.check.x, p.check.z, p.check.yaw);
     this.mood();
   }
@@ -489,13 +569,17 @@ export class Game implements Ctx {
       }
       if (this.mode !== 'play') return;
       if (!this.locked && !this.lockBlocked) lock();
+      if (this.talk) {
+        this.nextLine();
+        return;
+      }
       if (e.button === 0) this.buffer = 0.28;
       if (e.button === 2) this.castFire();
     });
     addEventListener('keydown', (e) => {
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
-      if (this.panel && ['Escape', 'KeyO', 'KeyU', 'Enter'].includes(e.code)) {
+      if (this.panel && ['Escape', 'KeyO', 'KeyU', 'KeyI', 'Enter'].includes(e.code)) {
         this.openPanel(null, e.code !== 'Escape');
         return;
       }
@@ -509,16 +593,23 @@ export class Game implements Ctx {
       if (e.code === 'KeyQ') this.cycleQuality();
       if (e.code === 'KeyC') this.toggleMouse();
       if (e.code === 'KeyO' && (this.mode === 'title' || this.mode === 'pause')) this.openPanel('settings');
-      if (e.code === 'KeyU' && (this.mode === 'play' || this.mode === 'pause') && !this.pending) this.openPanel('ups');
+      if (e.code === 'KeyU' && this.canPanel()) this.openPanel('ups');
+      if (e.code === 'KeyI' && this.canPanel()) this.openPanel('gear');
       if (this.panel) return;
-      if (e.code === 'KeyR' && (this.mode === 'pause' || (this.mode === 'ending' && this.endT > 5))) {
-        if (this.mode === 'pause' && !this.sure) {
+      if (this.mode === 'ending') {
+        if (e.code === 'KeyR') this.act('plus');
+        if (e.code === 'Escape') this.act('home');
+        return;
+      }
+      if (e.code === 'KeyR' && this.mode === 'pause') {
+        // a visit just starts again, a journey would be erased
+        if (!this.sure && !this.visit) {
           this.sure = true;
           this.hud.toast(T().sureR);
           return;
         }
         lock();
-        this.restart();
+        this.restart(this.visit ? this.visitTo(this.visit) : null);
         return;
       }
       if (e.code === 'Escape' && this.mode === 'play' && !this.locked) this.pause();
@@ -529,12 +620,16 @@ export class Game implements Ctx {
         return;
       }
       if (this.mode !== 'play') return;
+      if (this.talk) {
+        if (['KeyE', 'KeyF', 'Space', 'Enter'].includes(e.code)) this.nextLine();
+        return;
+      }
       if (e.code === 'Tab') {
         this.guideOn = true;
         this.hud.showGuide(true);
       }
       if (e.code === 'Space') this.dash();
-      if (e.code === 'KeyE') this.castFire();
+      if (e.code === 'KeyE' && !this.useNear()) this.castFire();
       if (e.code === 'KeyF') this.buffer = 0.28;
     });
     addEventListener('keyup', (e) => {
@@ -549,25 +644,27 @@ export class Game implements Ctx {
       if (this.mode === 'play') this.pause();
     });
   }
-  private panel: 'settings' | 'ups' | null = null;
+  private panel: Panel | null = null;
   private fromPlay = false;
+  private canPanel() {
+    return (this.mode === 'play' || this.mode === 'pause') && !this.pending && !this.talk;
+  }
   /** Shows a panel over the menu. The sound stays on in the settings, so the volume can be heard. */
-  private openPanel(p: 'settings' | 'ups' | null, resume = true) {
+  private openPanel(p: Panel | null, resume = true) {
     const was = this.panel;
     this.panel = p;
-    if (p === 'ups' && this.mode === 'play') {
+    if ((p === 'ups' || p === 'gear') && this.mode === 'play') {
       this.mode = 'pause';
       this.fromPlay = true;
       this.keys.clear();
       if (this.locked) document.exitPointerLock();
     }
-    this.hud.showSettings(p === 'settings');
-    this.hud.showUps(p === 'ups');
-    if (was === 'ups' && !p && this.fromPlay) {
+    this.hud.showPanel(p);
+    if (was && !p && this.fromPlay) {
       this.fromPlay = false;
       // Esc cannot capture the mouse again, so it leads to the pause menu instead
       if (resume) {
-        this.lockMouse();
+        if (!onPad()) this.lockMouse();
         this.begin();
       } else this.pause();
       return;
@@ -585,8 +682,16 @@ export class Game implements Ctx {
   private act(a: string) {
     const [name, arg] = a.split(':');
     if (name === 'mouse') this.toggleMouse();
-    if (name === 'settings') this.openPanel('settings');
-    if (name === 'ups') this.openPanel('ups');
+    if (name === 'settings' || name === 'ups' || name === 'gear' || name === 'travel') this.openPanel(name);
+    if (name === 'wear') this.wear(arg as Item);
+    if (name === 'visit') this.goVisit(arg as Area | BossId);
+    if (name === 'home') this.toTitle();
+    if (name === 'again' && this.endT > 5) this.restart(null);
+    if (name === 'rumble') {
+      this.settings.rumble = arg === 'on';
+      saveSettings(this.settings);
+      this.hud.texts();
+    }
     if (name === 'buy') this.buy(arg as Path);
     if (name === 'close') this.openPanel(null);
     if (name === 'diff') this.setDifficulty(arg as Difficulty);
@@ -595,17 +700,67 @@ export class Game implements Ctx {
       toggleLang();
       this.hud.texts();
     }
-    if (name === 'new') {
+    if (name === 'plus' && this.mode === 'ending') {
+      if (this.endT > 5 && this.records.last) this.restart(this.nextRound());
+      return;
+    }
+    if (name === 'new' || name === 'plus') {
       // a second click confirms that the saved journey may be overwritten
-      if (!this.hud.sure) {
-        this.hud.sure = true;
+      if (this.hud.saved && this.hud.sure !== name) {
+        this.hud.sure = name;
         this.hud.texts();
         return;
       }
       this.forget();
-      this.lockMouse();
+      if (name === 'plus') this.hud.saved = this.nextRound();
+      if (!onPad()) this.lockMouse();
       this.begin();
     }
+  }
+  /** The next round: the hero stays, the journey starts from the beginning. */
+  private nextRound(): Progress | null {
+    const l = this.records.last && structuredClone(this.records.last);
+    return l && { ...freshProgress(), ups: l.ups, light: l.light, gear: l.gear, plus: l.plus + 1 };
+  }
+  /** Progress for a visit: a place from the menu with the hero of the saved or the last journey. */
+  private visitTo(id: Area | BossId): Progress {
+    const all = Array.from({ length: 40 }, (_, i) => i),
+      base = { ...freshProgress(), ...structuredClone(this.records.last ?? {}), ...structuredClone(loadProgress() ?? {}) },
+      yes = [true, true, true];
+    const p: Progress = {
+      ...base,
+      stats: { kills: 0, hearts: 0, counters: 0 },
+      fallen: emptyLists(),
+      check: { x: 0, z: 2, yaw: 0 },
+    };
+    if (id === 'vale') return { ...p, area: 'vale', quest: 'bells', bells: [], wheels: [], braziers: [] };
+    if (id === 'keep') return { ...p, area: 'keep', quest: 'wheels', bells: yes, wheels: [], braziers: [] };
+    if (id === 'crown') return { ...p, area: 'crown', quest: 'braziers', bells: yes, wheels: yes, braziers: [] };
+    // the way to a boss is empty, the visit is for the fight
+    if (id === 'abbot') {
+      p.fallen.keep = all;
+      return { ...p, area: 'keep', quest: 'climb', bells: yes, wheels: yes, check: { x: 0, z: K.stair0 + 1, yaw: 0 } };
+    }
+    p.fallen.crown = all;
+    return {
+      ...p,
+      area: 'crown',
+      quest: 'ascend',
+      bells: yes,
+      wheels: yes,
+      braziers: yes,
+      check: { x: 0, z: C.gateZ + 5, yaw: 0 },
+    };
+  }
+  private goVisit(id: Area | BossId) {
+    if (!this.records.reached.includes(id) || this.mode !== 'title') return;
+    this.panel = null;
+    this.hud.showPanel(null);
+    this.hud.saved = this.visitTo(id);
+    this.visit = id;
+    this.hud.visit = true;
+    if (!onPad()) this.lockMouse();
+    this.begin();
   }
   /** Asks the browser to capture the mouse. Right after Esc it refuses for about a second, so a refusal is tried once more. */
   private lockMouse(retry = true) {
@@ -657,10 +812,12 @@ export class Game implements Ctx {
     const saved = this.hud.saved;
     if (first && saved) {
       this.hud.saved = null;
+      this.hud.sure = null;
       this.black = 1;
       this.load(saved);
     } else if (first) {
       this.started = true;
+      this.reach('vale');
       this.save(this.check.x, this.check.z, this.check.yaw);
       this.hud.objective('oBells', '0 / 3');
       this.hud.say('hMove', 7, 2);
@@ -676,6 +833,8 @@ export class Game implements Ctx {
     this.hud.showGuide(false);
     this.hud.clearNotice();
     this.sure = false;
+    this.near = null;
+    this.hud.use(null);
     this.hud.showMenu('pause');
     this.audio.suspend(true);
   }
@@ -690,38 +849,69 @@ export class Game implements Ctx {
             : this.areaOf(this.world),
     );
   }
-  restart() {
-    this.forget();
+  /** Puts everything back to a clean valley. */
+  private wipe() {
+    this.started = false;
+    this.fallen = emptyLists();
+    this.taken = emptyLists();
+    this.opened = emptyLists();
+    this.tokens = emptyLists();
+    this.side = {};
+    this.plus = this.hud.plus = 0;
+    const old = this.vale;
+    this.keep = null;
+    this.crown = null;
+    this.wyrm = null;
+    this.quest = 'bells';
+    this.stats = { kills: 0, hearts: 0, counters: 0 };
+    this.setGear(noGear());
+    this.setUps(noUps(), 0);
+    Object.assign(this.player, { hp: 6, max: 6, alive: true, inv: 0, stam: 1, cd: 1, dash: 0 });
+    this.abbot = null;
+    this.bird = null;
+    this.lastBellT = -1;
+    this.white = this.whiteTo = 0;
+    this.hintsSeen.clear();
+    this.chime = { order: [1, 2, 0], play: -1, t: 0, idx: 0, idle: 0, started: false };
+    this.hud.hideWin();
+    this.hud.showDead(false);
+    this.hud.clear();
+    this.later = [];
+    this.newVale();
+    old.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.mode = 'title';
+  }
+  /** Starts from the beginning, or from the given progress. A visit leaves the saved journey alone. */
+  restart(p: Progress | null) {
+    if (this.pending) return;
+    if (!this.visit) this.forget();
     this.fade(() => {
-      this.started = false;
-      this.fallen = emptyLists();
-      this.taken = emptyLists();
-      const old = this.vale;
-      this.keep = null;
-      this.crown = null;
-      this.wyrm = null;
-      this.quest = 'bells';
-      this.stats = { kills: 0, hearts: 0, counters: 0 };
-      this.setUps(noUps(), 0);
-      Object.assign(this.player, { hp: 6, max: 6, alive: true, inv: 0, stam: 1, cd: 1, dash: 0 });
-      this.abbot = null;
-      this.bird = null;
-      this.lastBellT = -1;
-      this.whiteTo = 0;
-      this.hintsSeen.clear();
-      this.chime = { order: [1, 2, 0], play: -1, t: 0, idx: 0, idle: 0, started: false };
-      this.hud.hideWin();
-      this.hud.showDead(false);
-      this.hud.clear();
-      this.later = [];
-      this.newVale();
-      old.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-      this.mode = 'title';
+      this.wipe();
+      this.hud.saved = p;
       this.begin();
     });
     this.hud.showMenu(null);
     this.audio.suspend(false);
     if (this.mode === 'pause') this.mode = 'play';
+  }
+  /** Back to the first menu; the journey waits there as it was saved. */
+  private toTitle(open: Panel | null = null) {
+    if (this.pending) return;
+    this.hud.showMenu(null);
+    this.hud.playing(false);
+    this.audio.suspend(false);
+    if (this.mode === 'pause') this.mode = 'play';
+    this.fade(() => {
+      this.wipe();
+      this.visit = null;
+      this.hud.visit = false;
+      this.hud.sure = null;
+      this.hud.saved = loadProgress();
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.mood();
+      this.hud.showMenu('title');
+      if (open) this.openPanel(open);
+    });
   }
   private fade(fn: () => void) {
     if (this.pending) return;
@@ -753,7 +943,10 @@ export class Game implements Ctx {
       P = this.player,
       f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
       s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    return new THREE.Vector3(-Math.sin(P.yaw) * f + Math.cos(P.yaw) * s, 0, -Math.cos(P.yaw) * f - Math.sin(P.yaw) * s);
+    return this.turned(f, s, P.yaw);
+  }
+  private turned(f: number, s: number, yaw: number) {
+    return new THREE.Vector3(-Math.sin(yaw) * f + Math.cos(yaw) * s, 0, -Math.cos(yaw) * f - Math.sin(yaw) * s);
   }
   look() {
     return new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(this.player.pitch, this.player.yaw, 0, 'YXZ'));
@@ -828,6 +1021,8 @@ export class Game implements Ctx {
       for (const s of this.keep.seals) if (s.alive) test(s.center, 1.3, 60);
     }
     for (const b of this.coldBraziers()) test(b.center, 1.3, 60);
+    for (const k of this.world.tokens) if (!k.done && k.kind !== 'flower') test(k.center, 0.7, 40);
+    for (const c of this.world.chests) if (c.sealed) test(c.center, 0.9, 25);
     for (const e of this.enemies) if (e.alive && e.obj.visible) test(e.mid(0.6), e.r * 1.1, 48);
     return best;
   }
@@ -835,7 +1030,7 @@ export class Game implements Ctx {
     const s = this.swing,
       P = this.player;
     if (!P.alive || P.dash > 0.08) return;
-    const next = s.since < 0.75 && s.i >= 0 ? (s.i + 1) % 3 : 0;
+    const next = s.since < 0.75 / Math.min(1, this.pow.rate) && s.i >= 0 ? (s.i + 1) % 3 : 0;
     s.i = next;
     s.t = 0;
     s.done = false;
@@ -848,8 +1043,8 @@ export class Game implements Ctx {
     const s = this.swing,
       P = this.player,
       f = new THREE.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)),
-      dmg = s.i === 2 ? this.pow.finisher : 1,
-      kind: Blow = s.i === 2 ? 'heavy' : 'sword';
+      dmg = s.i === 2 ? this.pow.finisher : this.pow.cut,
+      kind: Blow = s.i === 2 || this.pow.heavy ? 'heavy' : 'sword';
     let any = false;
     if (s.i === 2 && this.pow.wave) this.wave();
     for (const e of this.enemies) {
@@ -867,6 +1062,7 @@ export class Game implements Ctx {
       const res = e.hurt(low ? dmg : 1, P.pos, kind, this);
       any = true;
       if (res !== 'blocked') {
+        P.cd = Math.min(1, P.cd + this.pow.refund);
         this.audio.hit(s.i === 2 || res === 'riposte');
         this.hud.hitMark();
         this.stop = res === 'riposte' || res === 'dead' ? 0.1 : s.i === 2 ? 0.075 : 0.045;
@@ -893,6 +1089,7 @@ export class Game implements Ctx {
         any = true;
         this.shake(0.3);
       }
+    for (const k of this.world.tokens) if (k.kind === 'voice' && !k.done && near(k.center, 0.7)) this.token(k);
     if (this.keep && this.world === this.keep) {
       for (const w of this.keep.wheels) if (near(w.center, 1.6)) this.wheel(w);
       for (const c of this.keep.seals) if (c.alive && near(c.center, 1.2)) this.seal(c);
@@ -951,8 +1148,10 @@ export class Game implements Ctx {
     if (d > reach + 0.35 || Math.abs(angleDelta(e.yaw, e.yawTo(P.pos))) > arc + 0.25 / Math.max(0.5, d)) return 'miss';
     if (P.inv > 0) return 'dodge';
     const facing = Math.abs(angleDelta(P.yaw + Math.PI, e.yawTo(P.pos) + Math.PI)) < 1.1,
-      win = this.swing.i === 0 ? 0.24 : 0.17;
-    if (facing && !this.swing.done && this.swing.t < win + 0.02) {
+      s = this.swing,
+      win =
+        s.i < 0 ? 0 : Math.min(ViewModel.info(s.i).hit, s.i === 0 ? 0.26 : 0.19) / Math.max(1, this.pow.rate) + this.pow.window;
+    if (facing && s.t < win) {
       this.stats.counters++;
       this.audio.counter();
       this.vm.parry();
@@ -964,6 +1163,10 @@ export class Game implements Ctx {
       this.rings.spawn(p, GOLD, 1.3, 0.35);
       this.flash(p, 60);
       this.hud.say('hRip', 1.6, 4);
+      if (this.pow.counterHeal && P.hp < P.max) {
+        P.hp++;
+        this.audio.note(988);
+      }
       return 'counter';
     }
     this.hurtPlayer(dmg, e.pos);
@@ -980,6 +1183,15 @@ export class Game implements Ctx {
     const d = P.pos.clone().sub(from).setY(0).normalize();
     P.vel.addScaledVector(d, 7);
     this.see('counter', 'hCounter', 4);
+    if (P.hp <= 0 && this.pow.rescue && !this.rescued) {
+      this.rescued = true;
+      P.hp = 2;
+      P.inv = 2;
+      this.audio.heart();
+      this.flash(this.cam.position, 120);
+      this.parts.burst(P.pos.clone().setY(P.y + 1.2), 60, SUN, 5, 0.16, 1.2, 1);
+      this.hud.say('hRescue', 3, 6);
+    }
     if (P.hp <= 0) {
       P.hp = 0;
       P.alive = false;
@@ -1059,8 +1271,17 @@ export class Game implements Ctx {
   }
   killed(e: Enemy) {
     this.stats.kills++;
-    this.gain(e.light, e.mid());
-    if (e.id >= 0) this.fallen[this.areaOf(this.world)].push(e.id);
+    this.gain(e.light + (this.pow.harvest ? 1 : 0), e.mid());
+    if (this.pow.harvest) this.player.cd = 1;
+    if (e.id >= 0) {
+      this.fallen[this.areaOf(this.world)].push(e.id);
+      if (this.world.spawns[e.id].elite) {
+        this.side.casimir = 2;
+        this.audio.heart();
+        this.syncSides();
+      }
+    }
+    if (e.boss && this.bossDown(e === this.wyrm ? 'wyrm' : 'abbot')) return;
     if (e === this.wyrm) {
       this.stop = 0.3;
       this.shake(1.2);
@@ -1098,6 +1319,32 @@ export class Game implements Ctx {
         }
       }, 0.9);
   }
+  /** Writes down the time of the fight. A visit to a boss ends here. */
+  private bossDown(id: BossId) {
+    const was = this.records.times[id],
+      time = this.fightT,
+      best = was === undefined || time < was;
+    if (best) {
+      this.records.times[id] = time;
+      saveRecords(this.records);
+    }
+    if (this.visit !== id) return false;
+    this.stop = 0.3;
+    this.shake(1);
+    this.audio.bell(98, 0.9, 1.4);
+    this.hud.clear();
+    this.quest = 'last';
+    this.lastBellT = -999;
+    this.mood();
+    for (const b of this.bolts) b.life = 0;
+    for (const s of this.shocks) s.r = 999;
+    this.hud.banner(
+      () => [T().victory, `${T().time} ${clock(time)}   ·   ${best ? T().record : `${T().best} ${clock(was)}`}`],
+      5,
+    );
+    this.after(() => this.toTitle('travel'), 5.5);
+    return true;
+  }
   private later: { t: number; fn: () => void }[] = [];
   /** Like setTimeout, but in game time, so it respects pausing. */
   private after(fn: () => void, sec: number) {
@@ -1112,6 +1359,207 @@ export class Game implements Ctx {
     if (this.hintsSeen.has(id)) return;
     this.hintsSeen.add(id);
     this.hud.say(k, s, 2);
+  }
+
+  // ---------------------------------------------------------------- people, chests and side quests
+  /** How many things of a side quest are done. Only the area where the wayfarer is counts. */
+  private counted(s: Side) {
+    const d = SIDE[s];
+    if (d.area !== this.areaOf(this.world)) return 0;
+    if (d.token === 'foe') return this.side.casimir ? 1 : 0;
+    return this.world.tokens.filter((k) => k.kind === d.token && k.done).length;
+  }
+  private ready(s: Side) {
+    return this.counted(s) >= SIDE[s].need;
+  }
+  private syncSides() {
+    const area = this.areaOf(this.world);
+    this.hud.sideQuests(
+      SIDES.filter((s) => this.side[s] === 1 && SIDE[s].area === area).map((side) => ({ side, n: this.counted(side) })),
+    );
+    for (const f of this.world.folk) {
+      const s = sideOf(f.id);
+      f.news = s ? !this.side[s] || (this.side[s] === 1 && !SIDE[s].auto && this.ready(s)) : !this.side[f.id];
+    }
+  }
+  private token(k: Token) {
+    if (!k.finish()) return;
+    this.tokens[this.areaOf(this.world)].push(this.world.tokens.indexOf(k));
+    const s = SIDES.find((x) => SIDE[x].token === k.kind)!,
+      c = k.kind === 'voice' ? BLUE : SUN;
+    this.parts.burst(k.center, 34, c, 4, 0.13, 1.1, 1);
+    this.rings.spawn(k.center, c, 2.4, 0.7);
+    if (k.kind === 'flower') this.audio.pick();
+    else {
+      this.flash(k.center, 60, k.kind === 'voice' ? 0x60a0ff : 0xffb050);
+      if (k.kind === 'voice') this.audio.shatter();
+      this.audio.bell(k.kind === 'voice' ? 587 : 440, 0.3, 0.7);
+    }
+    const n = this.counted(s),
+      need = SIDE[s].need;
+    this.hud.banner(() => [tales().side[s].name, `${n} / ${need}`], 2.2);
+    if (n >= need && SIDE[s].auto && this.side[s] !== 2) this.after(() => this.finishSide(s), 1.4);
+    this.syncSides();
+    this.persist();
+  }
+  private finishSide(s: Side) {
+    if (this.side[s] === 2) return;
+    this.side[s] = 2;
+    this.syncSides();
+    this.reward(SIDE[s].reward);
+    this.hud.toast(`${T().sideDone}: ${tales().side[s].name}`);
+    this.persist();
+  }
+  private reward(r: Item | 'heart' | number) {
+    const P = this.player,
+      at = this.cam.position.clone().addScaledVector(this.look(), 1.6);
+    if (typeof r === 'number' || (r !== 'heart' && this.gear.found.includes(r))) {
+      // gear from an earlier round turns into light
+      const n = typeof r === 'number' ? r : 5;
+      this.gain(n, at);
+      this.audio.heart();
+      this.hud.banner(() => [`+ ${n}`, T().gainLight], 3);
+      return;
+    }
+    this.audio.heart();
+    if (r === 'heart') {
+      P.max = this.maxHp();
+      P.hp = P.max;
+      this.parts.burst(at, 30, TEAL, 3, 0.12, 1.1, 1);
+      this.hud.banner(() => [tales().side.hammer.name, T().gainHeart], 4);
+      return;
+    }
+    this.gear.found.push(r);
+    // the first charm goes around the neck by itself, a blade is up to the player
+    if (isCharm(r) && !this.gear.charm) this.gear.charm = r;
+    this.setGear(this.gear);
+    this.parts.burst(at, 40, GOLD, 3, 0.12, 1.2, 1);
+    this.hud.banner(() => [tales().gear[r].name, tales().gear[r].text], 6);
+    this.after(() => this.hud.say('hGear', 5, 3), 1.5);
+  }
+  private inFight() {
+    return this.enemies.some((e) => e.alive && e.aggro && e.dist(this.player.pos) < 17);
+  }
+  /** Finds whom or what the wayfarer could use now and offers it. */
+  private lookAround() {
+    const P = this.player,
+      f = new THREE.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw));
+    let best: Folk | Chest | null = null,
+      dist = 2.9;
+    const test = (o: Folk | Chest, p: THREE.Vector3) => {
+      const dx = p.x - P.pos.x,
+        dz = p.z - P.pos.z,
+        d = Math.hypot(dx, dz);
+      if (d < dist && (dx * f.x + dz * f.z) / d > 0.55) {
+        best = o;
+        dist = d;
+      }
+    };
+    for (const x of this.world.folk) test(x, x.p);
+    for (const c of this.world.chests) if (!c.opened) test(c, c.p);
+    this.near = best;
+    if (!best) this.hud.use(null);
+    else if ('loot' in best) this.hud.use((best as Chest).sealed ? 'useSealed' : 'useChest', !(best as Chest).sealed);
+    else this.hud.use('useTalk');
+    for (const [i, k] of this.world.tokens.entries())
+      if (k.kind === 'flower' && !k.done && Math.hypot(k.p.x - P.pos.x, k.p.z - P.pos.z) < 1.4) this.token(this.world.tokens[i]);
+  }
+  /** The use key. Returns false when there is nothing to use. */
+  private useNear() {
+    const n = this.near;
+    if (!n) return false;
+    if ('loot' in n) {
+      if (n.sealed) return false;
+      this.openChest(n);
+    } else if (this.inFight()) this.hud.say('hBusy', 1.6, 5);
+    else this.startTalk(n);
+    return true;
+  }
+  private openChest(c: Chest) {
+    c.opened = true;
+    this.near = null;
+    this.hud.use(null);
+    this.opened[this.areaOf(this.world)].push(this.world.chests.indexOf(c));
+    this.audio.chest();
+    this.parts.burst(c.center, 26, GOLD, 2.6, 0.1, 1.2, 1.5);
+    this.after(() => {
+      this.reward(c.loot as Item | number);
+      this.persist();
+    }, 0.55);
+  }
+  private startTalk(f: Folk) {
+    const s = sideOf(f.id),
+      id = f.id,
+      tale = () => tales().folk[id];
+    let lines = () => tale().after,
+      end = () => {};
+    if (!s) {
+      if (!this.side[id]) {
+        lines = () => tale().meet;
+        end = () => {
+          this.side[id] = 2;
+          if (id === 'pilgrim') this.reward(3);
+        };
+      }
+    } else if (!this.side[s]) {
+      const full = this.ready(s);
+      lines = () => (full ? [...tale().meet, ...(tale().done ?? [])] : tale().meet);
+      end = () => {
+        if (full) this.finishSide(s);
+        else {
+          this.side[s] = 1;
+          this.audio.note(659);
+          this.hud.banner(() => [tales().side[s].name, T().sideNew], 3);
+        }
+      };
+    } else if (this.side[s] === 1) {
+      const full = this.ready(s) && !SIDE[s].auto;
+      lines = () => (full ? tale().done : tale().wait) ?? tale().after;
+      if (full) end = () => this.finishSide(s);
+    }
+    this.talk = { f, lines, i: 0, shown: 0, end };
+    f.talking = true;
+    this.keys.clear();
+    this.buffer = 0;
+    this.hud.use(null);
+    this.player.vel.set(0, 0, 0);
+  }
+  private nextLine() {
+    const k = this.talk;
+    if (!k) return;
+    const all = k.lines();
+    if (k.shown < all[k.i].length) k.shown = 999;
+    else if (k.i < all.length - 1) {
+      k.i++;
+      k.shown = 0;
+    } else {
+      this.talk = null;
+      k.f.talking = false;
+      this.hud.talk(null);
+      k.end();
+      this.syncSides();
+      this.persist();
+    }
+  }
+  /** While somebody talks, the wayfarer stands and looks at them. */
+  private talkTick(dt: number) {
+    const k = this.talk!,
+      P = this.player,
+      text = k.lines()[k.i],
+      was = Math.floor(k.shown / 3);
+    k.shown = Math.min(text.length, k.shown + dt * 46);
+    if (Math.floor(k.shown / 3) !== was && /\p{L}/u.test(text[Math.floor(k.shown)] ?? '')) this.audio.voice(k.f.pitch, k.f.ghost);
+    const v = k.f.face().sub(this.cam.position),
+      yaw = Math.atan2(-v.x, -v.z),
+      pitch = Math.atan2(v.y, Math.hypot(v.x, v.z)) - 0.06;
+    P.yaw += angleDelta(P.yaw, yaw) * (1 - Math.exp(-6 * dt));
+    P.pitch = damp(P.pitch, pitch, 6, dt);
+    P.inv = Math.max(P.inv, 0.4);
+    P.speed = 0;
+    this.mdx = this.mdy = 0;
+    this.vm.update(dt, this.t, { speed: 0, run: false, dx: 0, dy: 0, ground: true, ready: P.cd });
+    const w = tales().folk[k.f.id];
+    this.hud.talk(w.name, w.role, text, Math.floor(k.shown));
   }
 
   // ---------------------------------------------------------------- quest objects
@@ -1253,6 +1701,8 @@ export class Game implements Ctx {
     this.abbot.reset();
     this.abbot.aggro = true;
     this.abbot.intro = 3.2;
+    this.fightT = 0;
+    this.reach('abbot');
     this.hud.objective('abbot');
     this.hud.card('abbot', 'abbotSub', 3.6);
     this.audio.bell(110, 0.8, 1.3);
@@ -1347,6 +1797,8 @@ export class Game implements Ctx {
     this.wyrm.reset();
     this.wyrm.aggro = true;
     this.wyrm.intro = 4.2;
+    this.fightT = 0;
+    this.reach('wyrm');
     this.hud.objective('wyrm');
     this.hud.card('wyrm', 'wyrmSub', 3.8);
     this.audio.bell(82, 0.8, 1.4);
@@ -1375,7 +1827,12 @@ export class Game implements Ctx {
     this.lastBellT = 100;
     this.endT = 0;
     this.mode = 'ending';
-    this.forget();
+    if (!this.visit) {
+      this.records.wins++;
+      this.records.last = structuredClone({ ups: this.ups, light: this.light, gear: this.gear, plus: this.plus });
+      saveRecords(this.records);
+      this.forget();
+    }
     this.mood();
   }
   private toVale() {
@@ -1394,6 +1851,7 @@ export class Game implements Ctx {
       b.rung = true;
       b.hit(i & 1 ? 1 : -1);
     });
+    for (const f of v.folk) f.cheer = true;
     this.bird = phoenix();
     this.bird.group.scale.setScalar(1.7);
     v.scene.add(this.bird.group);
@@ -1404,6 +1862,7 @@ export class Game implements Ctx {
     this.mode = 'play';
     this.fade(() => {
       const P = this.player;
+      this.rescued = false;
       P.alive = true;
       P.hp = P.max;
       P.inv = 1.5;
@@ -1475,14 +1934,19 @@ export class Game implements Ctx {
       this.blackTo = 0;
     }
     if (this.mode === 'play' && !this.pending) {
-      this.movePlayer(dt, dt0);
-      this.questTick(dt);
+      if (this.talk) this.talkTick(dt);
+      else {
+        this.movePlayer(dt, dt0);
+        this.questTick(dt);
+        if (this.mode === 'play' && !this.talk) this.lookAround();
+      }
     }
     if (this.mode === 'title') this.titleCam(dt0);
     else if (this.mode === 'ending') this.endingCam(dt0);
     else this.playerCam(dt, dt0);
     if (this.mode !== 'pause' && this.mode !== 'title') {
-      for (const e of this.enemies) e.update(dt, this, this.cam);
+      // nobody attacks during a talk
+      for (const e of this.enemies) e.update(this.talk ? 0 : dt, this, this.cam);
       this.enemies = this.enemies.filter((e) => {
         if (e.gone && !e.boss) e.obj.removeFromParent();
         return !e.gone || e.boss;
@@ -1518,7 +1982,7 @@ export class Game implements Ctx {
   private movePlayer(dt: number, dt0: number) {
     const P = this.player,
       sens = 0.0021 * this.settings.sens;
-    if (!this.locked) {
+    if (!this.locked && !onPad()) {
       this.mdx += this.edgeX * 1100 * dt;
       this.mdy += this.edgeY * 600 * dt;
     }
@@ -1575,7 +2039,7 @@ export class Game implements Ctx {
     P.pos.y = this.world.ground(P.pos.x, P.pos.z);
     P.y = damp(P.y, P.pos.y, 16, dt);
     P.inv = Math.max(0, P.inv - dt);
-    P.stam = Math.min(1, P.stam + dt * 0.36);
+    P.stam = Math.min(1, P.stam + dt * this.pow.breath);
     P.cd = Math.min(1, P.cd + dt / this.pow.fireCd);
     if (P.dash > 0 && this.pow.scorch) this.scorch();
     if (P.speed > 1 && P.dash <= 0) {
@@ -1590,13 +2054,14 @@ export class Game implements Ctx {
     s.t += dt;
     s.since += dt;
     this.buffer -= dt0;
-    const L = [0.36, 0.36, 0.56];
-    if (this.buffer > 0 && (s.i < 0 || s.t > L[s.i])) this.startSwing();
-    if (s.i >= 0 && !s.done && s.t >= ViewModel.info(s.i).hit) {
+    const L = [0.36, 0.36, 0.56],
+      rate = this.pow.rate;
+    if (this.buffer > 0 && (s.i < 0 || s.t > L[s.i] / rate)) this.startSwing();
+    if (s.i >= 0 && !s.done && s.t >= ViewModel.info(s.i).hit / rate) {
       s.done = true;
       this.strikeHits();
     }
-    if (s.since > 0.8) s.i = -1;
+    if (s.since > 0.8 / Math.min(1, rate)) s.i = -1;
     this.vm.update(dt, this.t, { speed: P.speed, run, dx: this.mdx, dy: this.mdy, ground: true, ready: P.cd });
     this.mdx = this.mdy = 0;
     for (const [i, h] of this.world.hearts.entries())
@@ -1614,6 +2079,7 @@ export class Game implements Ctx {
       }
   }
   private questTick(dt: number) {
+    if (BEFORE[this.quest]) this.fightT += dt;
     const P = this.player,
       z = P.pos.z;
     if (this.world === this.vale) {
@@ -1787,6 +2253,19 @@ export class Game implements Ctx {
           if (p.distanceTo(x.center) < 1.15 * x.scale) {
             boom(SUN, 5);
             this.ring(x, eye);
+            return true;
+          }
+        for (const k of this.world.tokens)
+          if (!k.done && k.kind !== 'flower' && p.distanceTo(k.center) < 1.05) {
+            boom(SUN, 4);
+            this.token(k);
+            return true;
+          }
+        for (const c of this.world.chests)
+          if (c.sealed && p.distanceTo(c.center) < 1.5) {
+            boom(SUN, 5);
+            c.scorch();
+            this.parts.burst(c.center, 50, SUN, 3, 0.2, 1.4, 2);
             return true;
           }
         for (const x of this.coldBraziers())
@@ -2072,17 +2551,38 @@ export class Game implements Ctx {
     if (this.quest === 'abbot') return this.abbot?.pos ?? null;
     return k.lastBell.center;
   }
-  private hudTick(dt: number) {
-    const P = this.player,
-      t = this.target();
-    let b: number | null = null;
-    if (t) {
-      const dx = t.x - P.pos.x,
-        dz = t.z - P.pos.z;
-      b = Math.atan2(dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw), -dx * Math.sin(P.yaw) - dz * Math.cos(P.yaw));
+  /** Closest thing that a running side quest needs, or the person who waits for it. */
+  private sideTarget(): THREE.Vector3 | null {
+    const p = this.player.pos,
+      list: THREE.Vector3[] = [];
+    for (const s of SIDES) {
+      const d = SIDE[s];
+      if (this.side[s] !== 1 || d.area !== this.areaOf(this.world)) continue;
+      if (this.ready(s)) list.push(...this.world.folk.filter((f) => f.id === d.giver).map((f) => f.p));
+      else if (d.token === 'foe')
+        list.push(...this.enemies.filter((e) => e.alive && e.id >= 0 && this.world.spawns[e.id].elite).map((e) => e.pos));
+      else list.push(...this.world.tokens.filter((k) => k.kind === d.token && !k.done).map((k) => k.p));
     }
+    return list.sort((a, b) => a.distanceToSquared(p) - b.distanceToSquared(p))[0] ?? null;
+  }
+  private bearing(t: THREE.Vector3 | null) {
+    if (!t) return null;
+    const P = this.player,
+      dx = t.x - P.pos.x,
+      dz = t.z - P.pos.z;
+    return Math.atan2(dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw), -dx * Math.sin(P.yaw) - dz * Math.cos(P.yaw));
+  }
+  private hudTick(dt: number) {
+    const P = this.player;
     this.hud.health(P.hp, P.max);
-    this.hud.frame(dt, P.stam, P.cd, b, this.mode === 'play' && !!this.aimTarget());
+    this.hud.frame(
+      dt,
+      P.stam,
+      P.cd,
+      this.bearing(this.target()),
+      this.bearing(this.sideTarget()),
+      this.mode === 'play' && !!this.aimTarget(),
+    );
     const a = this.foe;
     if (a && BEFORE[this.quest]) this.hud.bossBar(a.intro < 1.6, clamp(a.hp / a.max), a.ward);
   }
