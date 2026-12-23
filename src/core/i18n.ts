@@ -1,6 +1,10 @@
 const EN = {
   tagline: 'A hundred years without dawn',
   begin: 'Click to begin',
+  carryOn: 'Click to continue your journey',
+  newGame: 'New journey',
+  sureNew: 'Erase the saved journey? Click again',
+  sureR: 'Press R again to erase progress and start over',
   toggleLang: 'L · Česky',
   paused: 'Paused',
   resume: 'Click to continue',
@@ -101,6 +105,10 @@ const EN = {
 const CS: typeof EN = {
   tagline: 'Sto let bez úsvitu',
   begin: 'Kliknutím začni',
+  carryOn: 'Kliknutím pokračuj v cestě',
+  newGame: 'Nová cesta',
+  sureNew: 'Smazat uloženou cestu? Klikni znovu',
+  sureR: 'Dalším stiskem R smažeš postup a začneš znovu',
   toggleLang: 'L · English',
   paused: 'Pauza',
   resume: 'Kliknutím pokračuj',

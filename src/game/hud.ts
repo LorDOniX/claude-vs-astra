@@ -1,4 +1,5 @@
 import { T, tr, Key } from '../core/i18n';
+import type { Progress } from '../core/store';
 import { clamp } from '../core/util';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, id = '', cls = '', html = '') => {
@@ -54,6 +55,9 @@ export class Hud {
   private titleKeys: [Key, Key] | null = null;
   private stats: [number, number, number] | null = null;
   quality = 'high';
+  saved: Progress | null = null;
+  /** The player already clicked New journey once and is asked to confirm. */
+  sure = false;
   mouse: 'on' | 'off' | 'blocked' = 'on';
   constructor() {
     this.root.append(
@@ -77,7 +81,7 @@ export class Hud {
   /** Rebuilds every label, used at start and after a language switch. */
   texts() {
     const t = T();
-    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'title' ? t.begin : t.resume}</div><button id="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
+    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'pause' ? t.resume : this.saved ? t.carryOn : t.begin}</div>${this.menuMode === 'title' && this.saved ? `<div class="place">${this.place(this.saved)}</div>` : ''}<div class="btns">${this.menuMode === 'title' && this.saved ? `<button type="button" tabindex="-1" data-act="new">${this.sure ? t.sureNew : t.newGame}</button>` : ''}<button id="mouse" data-act="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button></div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
     this.guide.innerHTML = `<h2>${t.guide}</h2><div class="rule"></div><div class="keys" style="margin-top:0">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><ul>${t.guideTips.map((x) => `<li>${x}</li>`).join('')}</ul>`;
     this.dead.innerHTML = `<h2>${t.dead}</h2><div class="rule"></div><p>${t.deadSub}</p>`;
     if (this.stats) this.showWin(...this.stats);
@@ -85,6 +89,12 @@ export class Hud {
     this.renderObj();
     if (this.hintKey) this.hint.textContent = tr(this.hintKey);
     if (this.titleKeys) this.title.innerHTML = `<h2>${tr(this.titleKeys[0])}</h2><p>${tr(this.titleKeys[1])}</p>`;
+  }
+  /** One line that says where the saved journey stands. */
+  private place(p: Progress) {
+    const t = T(),
+      n = p.bells.filter(Boolean).length;
+    return p.area === 'vale' ? `${t.vale}   ·   ${n} / 3` : p.quest === 'climb' || p.quest === 'last' ? t.choir : t.keep;
   }
   playing(on: boolean) {
     this.root.classList.toggle('playing', on);

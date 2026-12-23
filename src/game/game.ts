@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Audio } from '../core/audio';
+import { Area, emptyLists, loadProgress, Progress, saveProgress } from '../core/store';
 import { T, toggleLang, Key } from '../core/i18n';
 import { angleDelta, clamp, damp, lerp, smoothstep } from '../core/util';
 import { envTexture, materials, Mats, time } from '../gfx/materials';
@@ -123,6 +124,10 @@ export class Game implements Ctx {
   private W = 1;
   private H = 1;
   private pending: (() => void) | null = null;
+  /** What the save file keeps besides the quest: who has fallen and which hearts are taken. */
+  private fallen = emptyLists();
+  private taken = emptyLists();
+  private started = false;
   private guideOn = false;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -155,6 +160,7 @@ export class Game implements Ctx {
     this.resize();
     addEventListener('resize', () => this.resize());
     this.input();
+    this.hud.saved = loadProgress();
     this.hud.showMenu('title');
   }
 
@@ -172,11 +178,16 @@ export class Game implements Ctx {
     this.links = [];
     this.world = w;
     w.scene.add(this.parts.mesh, this.rings.group, ...this.lampPool, this.orbL, this.flashL);
+    for (const e of this.enemies) e.remove();
     this.enemies = [];
-    for (const s of w.spawns) {
+    const area = this.areaOf(w);
+    w.hearts.forEach((h, i) => (h.taken = this.taken[area].includes(i)));
+    for (const [i, s] of w.spawns.entries()) {
+      if (this.fallen[area].includes(i)) continue;
       const e = s.kind === 'chorister' ? new Chorister(this.mats) : new Humanoid(this.mats, s.kind);
       e.spawn(w, s.x, s.z, s.yaw ?? 0);
       e.group = s.group ?? '';
+      e.id = i;
       this.enemies.push(e);
     }
     const P = this.player;
@@ -198,6 +209,80 @@ export class Game implements Ctx {
   }
   private save(x: number, z: number, yaw: number) {
     this.check = { x, z, yaw, hp: this.player.max };
+    this.persist();
+  }
+  private areaOf(w: World): Area {
+    return w === this.vale ? 'vale' : 'keep';
+  }
+  /** Writes the progress. A boss fight is stored as the moment before it. */
+  private persist() {
+    if (!this.started || this.mode === 'ending') return;
+    saveProgress({
+      v: 1,
+      area: this.areaOf(this.world),
+      quest: this.quest === 'abbot' || this.quest === 'seals' ? 'climb' : this.quest,
+      check: { x: this.check.x, z: this.check.z, yaw: this.check.yaw },
+      bells: this.vale.bells.map((b) => b.rung),
+      wheels: this.keep ? this.keep.wheels.map((w) => w.turned) : [],
+      fallen: this.fallen,
+      hearts: this.taken,
+      stats: this.stats,
+    });
+  }
+  private forget() {
+    saveProgress(null);
+    this.hud.saved = null;
+  }
+  /** Puts the world back into the state described by a save. */
+  private load(p: Progress) {
+    this.started = false;
+    this.fallen = p.fallen;
+    this.taken = p.hearts;
+    this.stats = p.stats;
+    this.player.max = 6 + Object.values(p.hearts).reduce((n, l) => n + l.length, 0);
+    this.player.hp = this.player.max;
+    this.quest = p.quest as Quest;
+    this.vale.bells.forEach((b, i) => (b.rung = !!p.bells[i]));
+    if (p.area === 'vale') {
+      this.enter(this.vale);
+      if (this.quest === 'enter') {
+        this.vale.gate.target = 1;
+        this.hud.objective('oEnter');
+      } else this.hud.objective('oBells', `${p.bells.filter(Boolean).length} / 3`);
+      this.hud.card('vale', 'valeSub', 3.5);
+    } else {
+      const k = (this.keep = new Keep(this.mats));
+      k.wheels.forEach((w, i) => p.wheels[i] && w.turn());
+      this.enter(k);
+      if (this.quest === 'wheels') this.hud.objective('oWheels', `${p.wheels.filter(Boolean).length} / 2`);
+      else if (this.quest === 'chime') this.startChime();
+      else {
+        k.gate.target = 1;
+        k.chimes.forEach((c) => (c.rung = true));
+        if (this.quest === 'last') {
+          this.lastBellT = 0;
+          k.lastBell.lit = 0.9;
+          this.hud.objective('oLast');
+        } else this.hud.objective('oClimb');
+      }
+      if (this.quest === 'wheels' || this.quest === 'chime') this.hud.card('keep', 'keepSub', 3.5);
+      else this.hud.card('choir', 'choirSub', 3.5);
+    }
+    const P = this.player;
+    P.pos.set(p.check.x, 0, p.check.z);
+    this.world.collide(P.pos, 0.45);
+    P.pos.y = P.y = this.world.ground(P.pos.x, P.pos.z);
+    P.yaw = p.check.yaw;
+    P.inv = 2;
+    this.started = true;
+    this.save(p.check.x, p.check.z, p.check.yaw);
+    this.mood();
+  }
+  private startChime() {
+    this.hud.objective('oChime', '0 / 3');
+    const o = [0, 1, 2].sort(() => Math.random() - 0.5);
+    this.chime = { order: o, play: -1, t: 0, idx: 0, idle: 0, started: false };
+    this.keep!.chimes.forEach((c) => (c.lit = 0.4));
   }
   applyQuality() {
     const q = QUALITY[this.quality],
@@ -290,11 +375,12 @@ export class Game implements Ctx {
       this.edgeX = this.edgeY = 0;
     });
     addEventListener('mousedown', (e) => {
-      if ((e.target as Element | null)?.closest?.('#mouse')) {
-        this.toggleMouse();
+      const act = (e.target as Element | null)?.closest?.<HTMLElement>('[data-act]')?.dataset.act;
+      this.audio.start();
+      if (act) {
+        this.act(act);
         return;
       }
-      this.audio.start();
       if (this.mode === 'title' || this.mode === 'pause') {
         lock();
         this.begin();
@@ -324,6 +410,11 @@ export class Game implements Ctx {
       if (e.code === 'KeyQ') this.cycleQuality();
       if (e.code === 'KeyC') this.toggleMouse();
       if (e.code === 'KeyR' && (this.mode === 'pause' || (this.mode === 'ending' && this.endT > 5))) {
+        if (this.mode === 'pause' && !this.sure) {
+          this.sure = true;
+          this.hud.toast(T().sureR);
+          return;
+        }
         lock();
         this.restart();
         return;
@@ -355,6 +446,22 @@ export class Game implements Ctx {
       this.keys.clear();
       if (this.mode === 'play') this.pause();
     });
+  }
+  private sure = false;
+  /** Buttons of the menus. */
+  private act(a: string) {
+    if (a === 'mouse') this.toggleMouse();
+    if (a === 'new') {
+      // a second click confirms that the saved journey may be overwritten
+      if (!this.hud.sure) {
+        this.hud.sure = true;
+        this.hud.texts();
+        return;
+      }
+      this.forget();
+      this.lockMouse();
+      this.begin();
+    }
   }
   /** Asks the browser to capture the mouse. Right after Esc it refuses for about a second, so a refusal is tried once more. */
   private lockMouse(retry = true) {
@@ -403,7 +510,14 @@ export class Game implements Ctx {
     this.mdx = this.mdy = 0;
     this.audio.suspend(false);
     this.mood();
-    if (first) {
+    const saved = this.hud.saved;
+    if (first && saved) {
+      this.hud.saved = null;
+      this.black = 1;
+      this.load(saved);
+    } else if (first) {
+      this.started = true;
+      this.save(this.check.x, this.check.z, this.check.yaw);
       this.hud.objective('oBells', '0 / 3');
       this.hud.say('hMove', 7, 2);
       this.after(() => {
@@ -417,6 +531,7 @@ export class Game implements Ctx {
     this.guideOn = false;
     this.hud.showGuide(false);
     this.hud.clearNotice();
+    this.sure = false;
     this.hud.showMenu('pause');
     this.audio.suspend(true);
   }
@@ -434,7 +549,11 @@ export class Game implements Ctx {
     );
   }
   restart() {
+    this.forget();
     this.fade(() => {
+      this.started = false;
+      this.fallen = emptyLists();
+      this.taken = emptyLists();
       const old = this.vale;
       this.keep = null;
       this.quest = 'bells';
@@ -736,6 +855,7 @@ export class Game implements Ctx {
   }
   killed(e: Enemy) {
     this.stats.kills++;
+    if (e.id >= 0) this.fallen[this.areaOf(this.world)].push(e.id);
     if (e.boss) {
       this.stop = 0.25;
       this.audio.bell(98, 0.9, 1.4);
@@ -747,8 +867,10 @@ export class Game implements Ctx {
       this.keep!.seals.forEach((s) => (s.alive = false));
       for (const b of this.bolts) b.life = 0;
       for (const s of this.shocks) s.r = 999;
+      this.persist();
       return;
     }
+    this.persist();
     this.audio.note(784);
     const P = this.player;
     if (P.hp < P.max)
@@ -795,6 +917,7 @@ export class Game implements Ctx {
       for (const e of this.enemies) if (e.alive && e.dist(b.center) < 24) e.wake(this);
       if (n === 3) {
         this.quest = 'enter';
+        this.persist();
         this.after(() => {
           if (this.quest !== 'enter') return;
           this.vale.gate.target = 1;
@@ -857,11 +980,8 @@ export class Game implements Ctx {
     else {
       this.quest = 'chime';
       this.hud.say('quote', 4.5, 4);
-      this.hud.objective('oChime', '0 / 3');
+      this.startChime();
       this.save(0, K.galleryZ - 6, 0);
-      const o = [0, 1, 2].sort(() => Math.random() - 0.5);
-      this.chime = { order: o, play: -1, t: 0, idx: 0, idle: 0, started: false };
-      k.chimes.forEach((c) => (c.lit = 0.4));
     }
   }
   private seal(s: Keep['seals'][number]) {
@@ -930,6 +1050,7 @@ export class Game implements Ctx {
     this.lastBellT = 100;
     this.endT = 0;
     this.mode = 'ending';
+    this.forget();
     this.mood();
   }
   private toVale() {
@@ -1127,12 +1248,14 @@ export class Game implements Ctx {
     if (s.since > 0.8) s.i = -1;
     this.vm.update(dt, this.t, { speed: P.speed, run, dx: this.mdx, dy: this.mdy, ground: true, ready: P.cd });
     this.mdx = this.mdy = 0;
-    for (const h of this.world.hearts)
+    for (const [i, h] of this.world.hearts.entries())
       if (!h.taken && Math.hypot(h.p.x - P.pos.x, h.p.z - P.pos.z) < 1.5) {
         h.taken = true;
         P.max++;
         P.hp = P.max;
         this.stats.hearts++;
+        this.taken[this.areaOf(this.world)].push(i);
+        this.persist();
         this.audio.heart();
         this.parts.burst(h.p.clone().setY(h.p.y + 1.1), 40, TEAL, 4, 0.12, 1.2, 1);
         this.rings.spawn(h.p.clone().setY(h.p.y + 1.1), TEAL, 3, 0.8);

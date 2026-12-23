@@ -45,6 +45,8 @@ export abstract class Enemy {
   boss = false;
   attacking = false;
   group = '';
+  /** Index in the area's spawn list, so a save can remember the fallen. */
+  id = -1;
   home = new THREE.Vector3();
   homeYaw = 0;
   vy = new THREE.Vector3();
@@ -70,6 +72,10 @@ export abstract class Enemy {
     this.yaw = this.homeYaw = yaw;
     w.scene.add(this.obj, this.bar);
     this.sync();
+  }
+  remove() {
+    this.obj.removeFromParent();
+    this.bar.removeFromParent();
   }
   sync() {
     this.obj.position.copy(this.pos);
