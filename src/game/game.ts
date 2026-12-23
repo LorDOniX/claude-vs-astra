@@ -15,7 +15,7 @@ import {
   saveRecords,
   saveSettings,
 } from '../core/store';
-import { T, tales, toggleLang, Key, onPad } from '../core/i18n';
+import { T, tales, toggleLang, Key, onPad, setPad } from '../core/i18n';
 import { angleDelta, clamp, damp, lerp, smoothstep } from '../core/util';
 import { envTexture, materials, Mats, time } from '../gfx/materials';
 import { flameMaterial, Particles, Rings, setPointScale } from '../gfx/fx';
@@ -30,6 +30,7 @@ import { ViewModel } from '../actors/viewmodel';
 import { Abbot, Blow, Chorister, Ctx, Enemy, Humanoid, StrikeResult } from '../actors/enemies';
 import { AshHound, Wyrm } from '../actors/beasts';
 import { phoenix } from '../actors/rig';
+import { Gamepads } from './gamepad';
 import { Gear, isCharm, isSword, Item, noGear, power } from './gear';
 import { clock, Hud, Panel } from './hud';
 import { SIDE, Side, sideOf, SIDES } from './side';
@@ -141,6 +142,7 @@ export class Game implements Ctx {
   private talk: { f: Folk; lines: () => string[]; i: number; shown: number; end: () => void } | null = null;
   /** The feather has already saved the wayfarer since the last checkpoint. */
   private rescued = false;
+  private pads = new Gamepads();
   private scorched = new Set<Enemy>();
   private shakeK = 0;
   private stop = 0;
@@ -533,6 +535,7 @@ export class Game implements Ctx {
     });
     addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousemove', (e) => {
+      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.usePad(false);
       if (this.mode === 'play') {
         this.mdx += clamp(e.movementX, -300, 300);
         this.mdy += clamp(e.movementY, -300, 300);
@@ -550,6 +553,7 @@ export class Game implements Ctx {
     addEventListener('mousedown', (e) => {
       const act = (e.target as Element | null)?.closest?.<HTMLElement>('[data-act]')?.dataset.act;
       this.audio.start();
+      this.usePad(false);
       if (act) {
         this.act(act);
         return;
@@ -579,6 +583,7 @@ export class Game implements Ctx {
     addEventListener('keydown', (e) => {
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
+      this.usePad(false);
       if (this.panel && ['Escape', 'KeyO', 'KeyU', 'KeyI', 'Enter'].includes(e.code)) {
         this.openPanel(null, e.code !== 'Escape');
         return;
@@ -691,6 +696,7 @@ export class Game implements Ctx {
       this.settings.rumble = arg === 'on';
       saveSettings(this.settings);
       this.hud.texts();
+      this.pads.rumble(0.6, 200, this.settings.rumble);
     }
     if (name === 'buy') this.buy(arg as Path);
     if (name === 'close') this.openPanel(null);
@@ -943,7 +949,7 @@ export class Game implements Ctx {
       P = this.player,
       f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
       s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    return this.turned(f, s, P.yaw);
+    return this.turned(f - this.pads.move.y, s + this.pads.move.x, P.yaw);
   }
   private turned(f: number, s: number, yaw: number) {
     return new THREE.Vector3(-Math.sin(yaw) * f + Math.cos(yaw) * s, 0, -Math.cos(yaw) * f - Math.sin(yaw) * s);
@@ -956,6 +962,7 @@ export class Game implements Ctx {
     if (P.cd < 1 || !P.alive || this.mode !== 'play') return;
     P.cd = 0;
     this.vm.castNow();
+    this.pads.rumble(0.25, 90, this.settings.rumble);
     this.audio.cast();
     const o = this.cam.position.clone(),
       dir = this.look(),
@@ -1140,6 +1147,7 @@ export class Game implements Ctx {
   }
   shake(k: number) {
     this.shakeK = Math.min(1.2, this.shakeK + k);
+    this.pads.rumble(Math.min(1, k * 1.2), 90 + k * 260, this.settings.rumble);
   }
   strike(e: Enemy, dmg: number, reach: number, arc: number): StrikeResult {
     const P = this.player;
@@ -1910,6 +1918,7 @@ export class Game implements Ctx {
   // ---------------------------------------------------------------- frame
   frame(rawDt: number) {
     const dt0 = Math.min(rawDt, 0.05);
+    this.padTick(dt0);
     let dt = dt0;
     if (this.stop > 0) {
       this.stop -= dt0;
@@ -1988,7 +1997,8 @@ export class Game implements Ctx {
     }
     P.yaw -= this.mdx * sens;
     P.pitch = clamp(P.pitch - this.mdy * sens, -1.35, 1.35);
-    const run = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.guideOn;
+    // a stick pushed all the way runs
+    const run = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.pads.move.length() > 0.9) && !this.guideOn;
     const w = this.wish();
     if (w.lengthSq() > 1) w.normalize();
     const sp = run ? 8.4 : 5.1,
@@ -2608,6 +2618,71 @@ export class Game implements Ctx {
       this.mode === 'play' || this.mode === 'pause' ? this.vm.scene : null,
       this.vm.cam,
     );
+  }
+  // ---------------------------------------------------------------- gamepad
+  /** Hints and the cursor follow the device that was used last. */
+  private usePad(on: boolean) {
+    if (on === onPad()) return;
+    setPad(on);
+    document.body.classList.toggle('pad', on);
+    this.hud.texts();
+    if (!on) this.hud.blurFocus();
+  }
+  private padTick(dt: number) {
+    const g = this.pads;
+    g.poll();
+    if (g.lost) {
+      g.lost = false;
+      if (onPad() && this.mode === 'play') this.pause();
+    }
+    if (g.active) {
+      if (!onPad()) {
+        this.usePad(true);
+        this.hud.toast(T().padOn);
+      }
+      if (g.anyPressed) this.audio.start();
+    }
+    if (!onPad()) return;
+    if (this.mode === 'play' && !this.panel) {
+      if (this.pending) return;
+      if (g.hit('start')) return this.pause();
+      if (this.talk) {
+        if (g.hit('a') || g.hit('y') || g.hit('x') || g.hit('b')) this.nextLine();
+        return;
+      }
+      // the view slows down over a target, a stick is less precise than a mouse
+      const slow = this.aimTarget() ? 0.55 : 1,
+        curve = (v: number) => v * Math.abs(v);
+      this.mdx += (curve(g.look.x) * 3.1 * slow * dt) / 0.0021;
+      this.mdy += (curve(g.look.y) * 2.1 * slow * dt) / 0.0021;
+      if (g.hit('rt') || g.hit('x') || g.hit('rb')) this.buffer = 0.28;
+      if (g.hit('lt') || g.hit('lb')) this.castFire();
+      if (g.hit('a') || g.hit('b')) this.dash();
+      if (g.hit('y')) this.useNear();
+      if (g.hit('up')) this.openPanel('ups');
+      if (g.hit('right')) this.openPanel('gear');
+      if (g.held('back') !== this.guideOn) {
+        this.guideOn = g.held('back');
+        this.hud.showGuide(this.guideOn);
+      }
+      return;
+    }
+    if (this.mode === 'dead') {
+      if (g.hit('a') && this.deadT > 1.2) this.respawn();
+      return;
+    }
+    const step = g.step();
+    if (step) this.hud.moveFocus(step[0], step[1]);
+    const act = this.hud.focused();
+    if (g.hit('a')) {
+      if (act) this.act(act);
+      else if (this.mode === 'ending') this.act('plus');
+      else if (!this.panel) this.begin();
+    } else if (g.hit('b') || g.hit('start')) {
+      if (this.panel) this.openPanel(null);
+      else if (this.mode === 'pause') this.begin();
+      else if (this.mode === 'ending' && this.endT > 5) this.toTitle();
+    }
   }
   /** Lowers the render resolution when the machine cannot keep up, and restores it when it can. */
   adapt(ms: number) {
