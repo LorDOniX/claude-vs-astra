@@ -14,7 +14,7 @@ export interface Lamp {
 export type Collider =
   | { kind: 'c'; x: number; z: number; r: number; on?: boolean }
   | { kind: 'b'; x: number; z: number; hx: number; hz: number; c: number; s: number; on?: boolean };
-export type EnemyKind = 'knight' | 'guard' | 'chorister';
+export type EnemyKind = 'knight' | 'guard' | 'chorister' | 'hound';
 export interface Spawn {
   kind: EnemyKind;
   x: number;
