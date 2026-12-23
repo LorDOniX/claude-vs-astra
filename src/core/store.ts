@@ -1,4 +1,6 @@
 /** Settings and saved progress. Both live in localStorage; when that is blocked, the game still runs. */
+import { noUps, PATHS, type Ups } from '../game/upgrades';
+
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type Area = 'vale' | 'keep';
 export const AREAS: Area[] = ['vale', 'keep'];
@@ -22,6 +24,8 @@ export interface Progress {
   fallen: Record<Area, number[]>;
   hearts: Record<Area, number[]>;
   stats: { kills: number; hearts: number; counters: number };
+  light: number;
+  ups: Ups;
 }
 
 export const DIFFICULTY: Record<Difficulty, { hp: number; pause: number; maxDmg: number; healOnKill: boolean }> = {
@@ -69,6 +73,10 @@ export function loadProgress(): Progress | null {
   if (!p.check || ![p.check.x, p.check.z, p.check.yaw].every(Number.isFinite)) return null;
   if (!Array.isArray(p.bells) || !Array.isArray(p.wheels) || !p.stats) return null;
   for (const a of AREAS) if (!Array.isArray(p.fallen?.[a]) || !Array.isArray(p.hearts?.[a])) return null;
+  p.light = num(p.light, 0, 9999, 0);
+  const ups = noUps();
+  for (const k of PATHS) ups[k] = Math.floor(num(p.ups?.[k], 0, 3, 0));
+  p.ups = ups;
   return p;
 }
 export const saveProgress = (p: Progress | null) => write('wayfarer.save', p);

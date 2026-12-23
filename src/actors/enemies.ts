@@ -47,6 +47,8 @@ export abstract class Enemy {
   group = '';
   /** Index in the area's spawn list, so a save can remember the fallen. */
   id = -1;
+  /** Light the wayfarer gains for freeing it. */
+  light = 2;
   home = new THREE.Vector3();
   homeYaw = 0;
   vy = new THREE.Vector3();
@@ -447,6 +449,7 @@ export class Humanoid extends Enemy {
     this.height = 2 * st.scale;
     this.r = 0.5 * st.scale;
     this.hp = this.max = kind === 'knight' ? 9 : kind === 'guard' ? 16 : 96;
+    this.light = kind === 'knight' ? 2 : kind === 'guard' ? 4 : 8;
   }
   begin(s: Step[]) {
     this.steps = s;

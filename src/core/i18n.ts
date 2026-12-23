@@ -14,6 +14,37 @@ const EN = {
   easySub: 'Foes are weaker and slower, no blow takes more than one heart.',
   normalSub: 'The way the journey is meant to be walked.',
   hardSub: 'Foes are tougher and rest less, the fallen return no health.',
+  pathTitle: 'Paths of light',
+  lightName: 'Light',
+  strengthen: 'Strengthen',
+  pathDone: 'The path is complete',
+  hLight: 'Your light is enough to grow   ·   U   Paths of light',
+  paths: {
+    sword: {
+      name: 'Sword',
+      levels: [
+        ['Heavy finish', 'The third cut deals 3 instead of 2.'],
+        ['Long edge', 'Cuts reach further and wider.'],
+        ['Wave of dawn', 'The third cut sends a crescent of light through foes ahead.'],
+      ],
+    },
+    fire: {
+      name: 'Sunfire',
+      levels: [
+        ['Quick ember', 'The fire returns to your hand a third sooner.'],
+        ['White heart', 'Sunfire deals 3 instead of 2.'],
+        ['Burst', 'A hit explodes and burns everyone nearby.'],
+      ],
+    },
+    dash: {
+      name: 'Dash',
+      levels: [
+        ['Light step', 'A dash costs a third less stamina.'],
+        ['Long stride', 'You dash further and are safe for longer.'],
+        ['Burning trail', 'Dashing through a foe burns it and breaks its guard.'],
+      ],
+    },
+  } as Record<'sword' | 'fire' | 'dash', { name: string; levels: [string, string][] }>,
   carryOn: 'Click to continue your journey',
   newGame: 'New journey',
   sureNew: 'Erase the saved journey? Click again',
@@ -34,6 +65,7 @@ const EN = {
     ['Q', 'Graphics quality'],
     ['C', 'Lock or free the mouse'],
     ['O', 'Settings (in the menu)'],
+    ['U', 'Paths of light (upgrades)'],
   ],
   guide: 'Guide',
   guideTips: [
@@ -132,6 +164,37 @@ const CS: typeof EN = {
   easySub: 'Nepřátelé jsou slabší a pomalejší, žádná rána nebere víc než jeden život.',
   normalSub: 'Tak, jak je cesta zamýšlená.',
   hardSub: 'Nepřátelé víc vydrží a méně odpočívají, poražení nevracejí životy.',
+  pathTitle: 'Cesty světla',
+  lightName: 'Světlo',
+  strengthen: 'Posílit',
+  pathDone: 'Cesta je u konce',
+  hLight: 'Tvé světlo stačí na posílení   ·   U   Cesty světla',
+  paths: {
+    sword: {
+      name: 'Meč',
+      levels: [
+        ['Těžký závěr', 'Třetí sek ubere 3 místo 2.'],
+        ['Dlouhé ostří', 'Seky dosáhnou dál a do šířky.'],
+        ['Vlna úsvitu', 'Třetí sek vyšle srpek světla, který projde nepřáteli před tebou.'],
+      ],
+    },
+    fire: {
+      name: 'Sluneční oheň',
+      levels: [
+        ['Rychlý žár', 'Oheň se do ruky vrací o třetinu dřív.'],
+        ['Bílé jádro', 'Oheň ubere 3 místo 2.'],
+        ['Výbuch', 'Zásah vybuchne a popálí všechny okolo.'],
+      ],
+    },
+    dash: {
+      name: 'Úskok',
+      levels: [
+        ['Lehký krok', 'Úskok stojí o třetinu méně sil.'],
+        ['Dlouhý skok', 'Uskočíš dál a déle ti nic neublíží.'],
+        ['Ohnivá stopa', 'Úskok skrz nepřítele ho popálí a prorazí jeho kryt.'],
+      ],
+    },
+  },
   carryOn: 'Kliknutím pokračuj v cestě',
   newGame: 'Nová cesta',
   sureNew: 'Smazat uloženou cestu? Klikni znovu',
@@ -152,6 +215,7 @@ const CS: typeof EN = {
     ['Q', 'Kvalita grafiky'],
     ['C', 'Zamknout / uvolnit myš'],
     ['O', 'Nastavení (v menu)'],
+    ['U', 'Cesty světla (vylepšení)'],
   ],
   guide: 'Průvodce',
   guideTips: [

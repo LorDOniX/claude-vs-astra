@@ -23,6 +23,7 @@ import { ViewModel } from '../actors/viewmodel';
 import { Abbot, Blow, Chorister, Ctx, Enemy, Humanoid, StrikeResult } from '../actors/enemies';
 import { phoenix } from '../actors/rig';
 import { Hud } from './hud';
+import { canBuy, noUps, Path, PATHS, power, price, Ups } from './upgrades';
 
 type Quest = 'bells' | 'enter' | 'wheels' | 'chime' | 'climb' | 'abbot' | 'seals' | 'last' | 'ending';
 type Mode = 'title' | 'play' | 'pause' | 'dead' | 'ending';
@@ -31,8 +32,10 @@ interface Bolt {
   p: THREE.Vector3;
   v: THREE.Vector3;
   life: number;
-  kind: 'sun' | 'note' | 'feather';
+  kind: 'sun' | 'note' | 'feather' | 'wave';
   owner: Enemy | null;
+  /** Foes a piercing wave has already cut. */
+  cut?: Set<Enemy>;
   turned: boolean;
   trail: number;
 }
@@ -100,6 +103,10 @@ export class Game implements Ctx {
   private bolts: Bolt[] = [];
   private shocks: Shock[] = [];
   stats = { kills: 0, hearts: 0, counters: 0 };
+  light = 0;
+  ups: Ups = noUps();
+  private pow = power(this.ups);
+  private scorched = new Set<Enemy>();
   private shakeK = 0;
   private stop = 0;
   private hurtK = 0;
@@ -246,11 +253,39 @@ export class Game implements Ctx {
       fallen: this.fallen,
       hearts: this.taken,
       stats: this.stats,
+      light: this.light,
+      ups: this.ups,
     });
   }
   private tune(e: Enemy) {
     const d = DIFFICULTY[this.settings.difficulty];
     e.tune(d.hp, d.pause);
+  }
+  private setUps(u: Ups, light: number) {
+    this.ups = u;
+    this.light = light;
+    this.pow = power(u);
+    this.hud.ups = u;
+    this.hud.light(light, canBuy(u, light));
+  }
+  private buy(p: Path) {
+    const c = price(this.ups, p);
+    if (c === null) return;
+    if (c > this.light) {
+      this.audio.fail();
+      return;
+    }
+    this.setUps({ ...this.ups, [p]: this.ups[p] + 1 }, this.light - c);
+    this.audio.heart();
+    this.persist();
+    this.hud.texts();
+  }
+  private gain(n: number, from: THREE.Vector3) {
+    if (!n) return;
+    const could = canBuy(this.ups, this.light);
+    this.setUps(this.ups, this.light + n);
+    this.parts.burst(from, 10 + n * 4, GOLD, 2.4, 0.16, 1.3, 1.6);
+    if (!could && canBuy(this.ups, this.light)) this.after(() => this.hud.say('hLight', 4, 3), 1.2);
   }
   private forget() {
     saveProgress(null);
@@ -262,6 +297,7 @@ export class Game implements Ctx {
     this.fallen = p.fallen;
     this.taken = p.hearts;
     this.stats = p.stats;
+    this.setUps(p.ups, p.light);
     this.player.max = 6 + Object.values(p.hearts).reduce((n, l) => n + l.length, 0);
     this.player.hp = this.player.max;
     this.quest = p.quest as Quest;
@@ -428,10 +464,11 @@ export class Game implements Ctx {
     addEventListener('keydown', (e) => {
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
-      if (this.panel && ['Escape', 'KeyO', 'Enter'].includes(e.code)) {
-        this.openPanel(null);
+      if (this.panel && ['Escape', 'KeyO', 'KeyU', 'Enter'].includes(e.code)) {
+        this.openPanel(null, e.code !== 'Escape');
         return;
       }
+      if (this.panel === 'ups' && /^(Digit|Numpad)[123]$/.test(e.code)) this.buy(PATHS[Number(e.code.slice(-1)) - 1]);
       this.keys.add(e.code);
       if (e.code === 'KeyL' && this.mode !== 'play') {
         toggleLang();
@@ -441,6 +478,7 @@ export class Game implements Ctx {
       if (e.code === 'KeyQ') this.cycleQuality();
       if (e.code === 'KeyC') this.toggleMouse();
       if (e.code === 'KeyO' && (this.mode === 'title' || this.mode === 'pause')) this.openPanel('settings');
+      if (e.code === 'KeyU' && (this.mode === 'play' || this.mode === 'pause') && !this.pending) this.openPanel('ups');
       if (this.panel) return;
       if (e.code === 'KeyR' && (this.mode === 'pause' || (this.mode === 'ending' && this.endT > 5))) {
         if (this.mode === 'pause' && !this.sure) {
@@ -480,12 +518,30 @@ export class Game implements Ctx {
       if (this.mode === 'play') this.pause();
     });
   }
-  private panel: 'settings' | null = null;
+  private panel: 'settings' | 'ups' | null = null;
+  private fromPlay = false;
   /** Shows a panel over the menu. The sound stays on in the settings, so the volume can be heard. */
-  private openPanel(p: 'settings' | null) {
+  private openPanel(p: 'settings' | 'ups' | null, resume = true) {
+    const was = this.panel;
     this.panel = p;
+    if (p === 'ups' && this.mode === 'play') {
+      this.mode = 'pause';
+      this.fromPlay = true;
+      this.keys.clear();
+      if (this.locked) document.exitPointerLock();
+    }
     this.hud.showSettings(p === 'settings');
-    if (this.mode === 'pause') this.audio.suspend(p !== 'settings');
+    this.hud.showUps(p === 'ups');
+    if (was === 'ups' && !p && this.fromPlay) {
+      this.fromPlay = false;
+      // Esc cannot capture the mouse again, so it leads to the pause menu instead
+      if (resume) {
+        this.lockMouse();
+        this.begin();
+      } else this.pause();
+      return;
+    }
+    if (this.mode === 'pause') this.audio.suspend(!p);
   }
   private setDifficulty(d: Difficulty) {
     this.settings.difficulty = d;
@@ -499,6 +555,8 @@ export class Game implements Ctx {
     const [name, arg] = a.split(':');
     if (name === 'mouse') this.toggleMouse();
     if (name === 'settings') this.openPanel('settings');
+    if (name === 'ups') this.openPanel('ups');
+    if (name === 'buy') this.buy(arg as Path);
     if (name === 'close') this.openPanel(null);
     if (name === 'diff') this.setDifficulty(arg as Difficulty);
     if (name === 'q') this.setQuality(arg as Q);
@@ -613,6 +671,7 @@ export class Game implements Ctx {
       this.keep = null;
       this.quest = 'bells';
       this.stats = { kills: 0, hearts: 0, counters: 0 };
+      this.setUps(noUps(), 0);
       Object.assign(this.player, { hp: 6, max: 6, alive: true, inv: 0, stam: 1, cd: 1, dash: 0 });
       this.abbot = null;
       this.bird = null;
@@ -641,13 +700,14 @@ export class Game implements Ctx {
   // ---------------------------------------------------------------- player actions
   dash() {
     const P = this.player;
-    if (P.dash > 0 || P.stam < 0.3 || !P.alive) return;
+    if (P.dash > 0 || P.stam < this.pow.dashCost - 0.02 || !P.alive) return;
+    this.scorched.clear();
     const d = this.wish();
     if (d.lengthSq() < 0.01) d.set(Math.sin(P.yaw), 0, Math.cos(P.yaw));
     P.dashDir.copy(d.normalize());
     P.dash = 0.24;
-    P.inv = Math.max(P.inv, 0.36);
-    P.stam -= 0.32;
+    P.inv = Math.max(P.inv, this.pow.dashInv);
+    P.stam = Math.max(0, P.stam - this.pow.dashCost);
     this.vm.dashT = 0.25;
     this.audio.dash();
     if (this.swing.t > 0.2) {
@@ -749,17 +809,18 @@ export class Game implements Ctx {
     const s = this.swing,
       P = this.player,
       f = new THREE.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)),
-      dmg = s.i === 2 ? 2 : 1,
+      dmg = s.i === 2 ? this.pow.finisher : 1,
       kind: Blow = s.i === 2 ? 'heavy' : 'sword';
     let any = false;
+    if (s.i === 2 && this.pow.wave) this.wave();
     for (const e of this.enemies) {
       if (!e.alive || !e.obj.visible) continue;
       const dx = e.pos.x - P.pos.x,
         dz = e.pos.z - P.pos.z,
         d = Math.hypot(dx, dz),
-        reach = 2.9 + e.r;
+        reach = this.pow.reach + e.r;
       if (d > reach || e.obj.position.y - P.pos.y > 2.3) continue;
-      if (d > 0.9 && (dx * f.x + dz * f.z) / d < (s.i === 2 ? 0.72 : 0.42)) continue;
+      if (d > 0.9 && (dx * f.x + dz * f.z) / d < (s.i === 2 ? this.pow.arc + 0.3 : this.pow.arc)) continue;
       const res = e.hurt(dmg, P.pos, kind, this);
       any = true;
       if (res !== 'blocked') {
@@ -794,6 +855,41 @@ export class Game implements Ctx {
       for (const c of this.keep.seals) if (c.alive && near(c.center, 1.2)) this.seal(c);
     }
     return any;
+  }
+
+  /** Crescent of light that the finishing cut sends ahead; it passes through everyone it cuts. */
+  private wave() {
+    const dir = this.look().setY(0).normalize(),
+      g = new THREE.Group(),
+      arc = (r: number, w: number, c: THREE.Color) => {
+        const m = new THREE.Mesh(new THREE.TorusGeometry(r, w, 5, 24, 2.2), new THREE.MeshBasicMaterial({ color: c }));
+        m.rotation.set(Math.PI / 2, 0, Math.PI / 2 - 1.1);
+        g.add(m);
+      };
+    arc(1.5, 0.05, new THREE.Color(3, 2.1, 0.7));
+    arc(1.36, 0.03, SUN);
+    const p = this.cam.position.clone().addScaledVector(dir, 1.2);
+    p.y -= 0.75;
+    g.position.copy(p);
+    g.lookAt(p.clone().add(dir));
+    this.world.scene.add(g);
+    const v = dir.multiplyScalar(21);
+    this.bolts.push({ m: g, p, v, life: 0.62, kind: 'wave', owner: null, turned: false, trail: 0, cut: new Set() });
+    this.audio.cast();
+  }
+  /** Third level of the dash: burns whoever it goes through. */
+  private scorch() {
+    const P = this.player;
+    this.parts.spawn(P.pos.x, P.y + 0.3, P.pos.z, 0, 1.4, 0, SUN, 0.34, 0.6, 0.5, 1);
+    for (const e of this.enemies)
+      if (e.alive && e.obj.visible && !this.scorched.has(e) && e.dist(P.pos) < e.r + 0.9 && e.obj.position.y - P.pos.y < 2) {
+        this.scorched.add(e);
+        this.parts.burst(e.mid(0.4), 22, SUN, 4, 0.14, 0.6, 1);
+        if (e.hurt(2, P.pos, 'fire', this) !== 'blocked') {
+          this.audio.boom(0.4);
+          this.hud.hitMark();
+        }
+      }
   }
 
   // ---------------------------------------------------------------- Ctx, used by enemies
@@ -910,6 +1006,7 @@ export class Game implements Ctx {
   }
   killed(e: Enemy) {
     this.stats.kills++;
+    this.gain(e.light, e.mid());
     if (e.id >= 0) this.fallen[this.areaOf(this.world)].push(e.id);
     if (e.boss) {
       this.stop = 0.25;
@@ -1252,7 +1349,7 @@ export class Game implements Ctx {
       vz = P.vel.z;
     if (P.dash > 0) {
       P.dash -= dt;
-      const k = 19 * clamp(P.dash / 0.24 + 0.35);
+      const k = this.pow.dashSpeed * clamp(P.dash / 0.24 + 0.35);
       vx = P.dashDir.x * k;
       vz = P.dashDir.z * k;
       P.vel.set(vx * 0.4, 0, vz * 0.4);
@@ -1282,7 +1379,8 @@ export class Game implements Ctx {
     P.y = damp(P.y, P.pos.y, 16, dt);
     P.inv = Math.max(0, P.inv - dt);
     P.stam = Math.min(1, P.stam + dt * 0.36);
-    P.cd = Math.min(1, P.cd + dt / 0.95);
+    P.cd = Math.min(1, P.cd + dt / this.pow.fireCd);
+    if (P.dash > 0 && this.pow.scorch) this.scorch();
     if (P.speed > 1 && P.dash <= 0) {
       this.stepAcc += P.speed * dt;
       if (this.stepAcc > (run ? 2.7 : 2.05)) {
@@ -1413,11 +1511,12 @@ export class Game implements Ctx {
         this.flashL.color.set(0xff9a40);
         this.flashL.intensity = Math.max(this.flashL.intensity, 26);
       } else if (b.kind === 'note') b.m.children[1].rotation.set(this.t * 5, this.t * 6, 0);
+      else if (b.kind === 'wave') b.m.scale.setScalar(1 + (0.62 - b.life) * 0.9);
       else b.m.lookAt(b.p.clone().add(b.v));
       b.trail -= dt;
       if (b.trail < 0) {
         b.trail = 0.016;
-        const c = b.kind === 'sun' ? SUN : b.kind === 'note' ? BLUE : CRIM;
+        const c = b.kind === 'sun' || b.kind === 'wave' ? SUN : b.kind === 'note' ? BLUE : CRIM;
         this.parts.spawn(
           b.p.x,
           b.p.y,
@@ -1450,13 +1549,24 @@ export class Game implements Ctx {
         this.flash(p, 70);
       }
     };
+    if (b.kind === 'wave') {
+      for (const e of this.enemies)
+        if (e.alive && e.obj.visible && !b.cut!.has(e) && e.dist(p) < e.r + 1.5 && e.obj.position.y - P.pos.y < 2.3) {
+          b.cut!.add(e);
+          // the cut itself has just hit whoever stands right in front
+          if (e.dist(P.pos) < this.pow.reach + e.r) continue;
+          if (e.hurt(2, P.pos, 'sword', this) !== 'blocked') this.hud.hitMark();
+        }
+      return this.world.solid(p.x, p.z);
+    }
     if (b.kind === 'sun' || b.turned) {
       for (const e of this.enemies)
         if (e.alive && e.obj.visible) {
           const y0 = e.obj.position.y;
           if (Math.hypot(p.x - e.pos.x, p.z - e.pos.z) < e.r + 0.4 && p.y > y0 - 0.2 && p.y < y0 + e.height + 0.3) {
-            const res = e.hurt(b.turned ? 3 : 2, b.p.clone().sub(b.v), b.turned ? 'note' : 'fire', this);
+            const res = e.hurt(b.turned ? 3 : this.pow.fireDmg, b.p.clone().sub(b.v), b.turned ? 'note' : 'fire', this);
             boom(b.turned ? BLUE : SUN, 6);
+            if (b.kind === 'sun' && this.pow.blast) this.blast(p, e);
             if (res !== 'blocked') this.hud.hitMark();
             return true;
           }
@@ -1520,6 +1630,15 @@ export class Game implements Ctx {
       return true;
     }
     return false;
+  }
+  /** Third level of the sunfire: the hit spreads to everyone close by. */
+  private blast(p: THREE.Vector3, first: Enemy) {
+    this.rings.spawn(p, SUN, this.pow.blast, 0.45);
+    this.parts.burst(p, 40, SUN, 9, 0.16, 0.7, -3);
+    this.shake(0.2);
+    for (const e of [...this.enemies])
+      if (e !== first && e.alive && e.obj.visible && e.mid().distanceTo(p) < this.pow.blast + e.r)
+        e.hurt(2, p.clone(), 'fire', this);
   }
   private updateShocks(dt: number) {
     const P = this.player;

@@ -1,6 +1,7 @@
 import { T, tr, Key } from '../core/i18n';
 import type { Progress, Settings } from '../core/store';
 import { clamp } from '../core/util';
+import { noUps, PATHS, price } from './upgrades';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, id = '', cls = '', html = '') => {
   const e = document.createElement(tag);
@@ -30,12 +31,13 @@ export class Hud {
     'play',
     '<svg id="sun" viewBox="-50 -50 100 100" fill="none" stroke="#e9c98a" stroke-width="2.4"><circle r="46" fill="#0b0618aa"/><circle r="38"/><circle r="17"/>' +
       Array.from({ length: 12 }, (_, i) => `<path d="M0-${i % 3 ? 26 : 21}V-37" transform="rotate(${i * 30})"/>`).join('') +
-      '<path d="M0-9L9 0L0 9L-9 0Z" fill="#fff3d2" stroke="none"/><circle id="cd" r="42" stroke="#ffb040" stroke-width="5" stroke-dasharray="264" transform="rotate(-90)"/></svg><div><div id="hearts"></div><div id="stam"><i></i></div></div>',
+      '<path d="M0-9L9 0L0 9L-9 0Z" fill="#fff3d2" stroke="none"/><circle id="cd" r="42" stroke="#ffb040" stroke-width="5" stroke-dasharray="264" transform="rotate(-90)"/></svg><div><div id="hearts"></div><div id="stam"><i></i></div></div><div id="light"><b></b><span>0</span><kbd>U</kbd></div>',
   );
   private cross = el('div', 'cross', 'play', '<i></i>');
   private menu = el('div', 'menu', 'screen');
   private guide = el('div', 'guide', 'screen');
   private options = el('div', 'options', 'screen');
+  private path = el('div', 'path', 'screen');
   private dead = el('div', 'dead', 'screen');
   private win = el('div', 'win', 'screen');
   private toastEl = el('div', 'toast');
@@ -58,6 +60,8 @@ export class Hud {
   quality = 'high';
   settings: Settings = { sens: 1, volume: 0.8, music: 0.5, difficulty: 'normal' };
   onSlide: (k: 'sens' | 'volume' | 'music', v: number) => void = () => {};
+  ups = noUps();
+  private lightN = 0;
   saved: Progress | null = null;
   /** The player already clicked New journey once and is asked to confirm. */
   sure = false;
@@ -76,6 +80,7 @@ export class Hud {
       this.win,
       this.menu,
       this.options,
+      this.path,
       this.toastEl,
       this.noticeEl,
     );
@@ -117,6 +122,29 @@ export class Hud {
       ])
     );
   }
+  private pathCards() {
+    const t = T();
+    return PATHS.map((p, i) => {
+      const have = this.ups[p],
+        c = price(this.ups, p);
+      return `<section><h3>${t.paths[p].name}</h3><ol>${t.paths[p].levels.map((l, n) => `<li class="${n < have ? 'have' : n === have ? 'next' : ''}"><b>${l[0]}</b><span>${l[1]}</span></li>`).join('')}</ol>${c === null ? `<p>${t.pathDone}</p>` : `<button type="button" tabindex="-1" data-act="buy:${p}" class="${c <= this.lightN ? 'on' : 'off'}">${t.strengthen}   ·   ${c}<kbd>${i + 1}</kbd></button>`}</section>`;
+    }).join('');
+  }
+  showUps(on: boolean) {
+    if (on) this.texts();
+    this.path.classList.toggle('show', on);
+  }
+  light(n: number, enough: boolean) {
+    const e = this.root.querySelector<HTMLElement>('#light')!;
+    e.querySelector('span')!.textContent = String(n);
+    e.classList.toggle('enough', enough);
+    if (n > this.lightN) {
+      e.classList.remove('gain');
+      void e.offsetWidth;
+      e.classList.add('gain');
+    }
+    this.lightN = n;
+  }
   showSettings(on: boolean) {
     if (on) this.texts();
     this.options.classList.toggle('show', on);
@@ -125,9 +153,10 @@ export class Hud {
   /** Rebuilds every label, used at start and after a language switch. */
   texts() {
     const t = T();
-    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'pause' ? t.resume : this.saved ? t.carryOn : t.begin}</div>${this.menuMode === 'title' && this.saved ? `<div class="place">${this.place(this.saved)}</div>` : ''}<div class="btns">${this.menuMode === 'title' && this.saved ? `<button type="button" tabindex="-1" data-act="new">${this.sure ? t.sureNew : t.newGame}</button>` : ''}<button id="mouse" data-act="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button><button type="button" tabindex="-1" data-act="settings">${t.settings}<kbd>O</kbd></button></div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
+    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'pause' ? t.resume : this.saved ? t.carryOn : t.begin}</div>${this.menuMode === 'title' && this.saved ? `<div class="place">${this.place(this.saved)}</div>` : ''}<div class="btns">${this.menuMode === 'title' && this.saved ? `<button type="button" tabindex="-1" data-act="new">${this.sure ? t.sureNew : t.newGame}</button>` : ''}<button id="mouse" data-act="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button>${this.menuMode === 'pause' ? `<button type="button" tabindex="-1" data-act="ups">${t.pathTitle}<kbd>U</kbd></button>` : ''}<button type="button" tabindex="-1" data-act="settings">${t.settings}<kbd>O</kbd></button></div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
     this.guide.innerHTML = `<h2>${t.guide}</h2><div class="rule"></div><div class="keys" style="margin-top:0">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><ul>${t.guideTips.map((x) => `<li>${x}</li>`).join('')}</ul>`;
     this.options.innerHTML = `<h2>${t.settings}</h2><div class="rule"></div><div class="rows">${this.optionRows()}</div><button type="button" tabindex="-1" data-act="close">${t.back}<kbd>Esc</kbd></button>`;
+    this.path.innerHTML = `<h2>${t.pathTitle}</h2><div class="rule"></div><p class="sum"><i></i>${t.lightName}: ${this.lightN}</p><div class="paths">${this.pathCards()}</div><button type="button" tabindex="-1" data-act="close">${t.back}<kbd>U</kbd></button>`;
     this.dead.innerHTML = `<h2>${t.dead}</h2><div class="rule"></div><p>${t.deadSub}</p>`;
     if (this.stats) this.showWin(...this.stats);
     if (this.noticeKey) this.noticeEl.textContent = tr(this.noticeKey);
