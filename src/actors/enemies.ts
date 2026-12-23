@@ -17,7 +17,7 @@ export interface Ctx {
   hud: Hud;
   player: { pos: THREE.Vector3; alive: boolean; vel: THREE.Vector3 };
   strike(e: Enemy, dmg: number, reach: number, arc: number): StrikeResult;
-  shoot(from: THREE.Vector3, vel: THREE.Vector3, kind: 'note' | 'feather', owner: Enemy): void;
+  shoot(from: THREE.Vector3, vel: THREE.Vector3, kind: 'note' | 'feather' | 'ember', owner: Enemy): void;
   shock(x: number, y: number, z: number, speed: number, max: number): void;
   engaged(e: Enemy): boolean;
   enemies: Enemy[];
@@ -49,6 +49,8 @@ export abstract class Enemy {
   id = -1;
   /** Light the wayfarer gains for freeing it. */
   light = 2;
+  /** Upright part of a big body that can be cut as well, for one point at a time. */
+  column: { x: number; z: number; r: number; top: number } | null = null;
   home = new THREE.Vector3();
   homeYaw = 0;
   vy = new THREE.Vector3();

@@ -1,6 +1,6 @@
 import { makeRng } from './util';
 
-type Mood = 'none' | 'vale' | 'keep' | 'boss' | 'silence' | 'dawn';
+type Mood = 'none' | 'vale' | 'keep' | 'boss' | 'silence' | 'dawn' | 'crown';
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 /** Every sound in the game is synthesised here; there are no audio files. */
@@ -240,6 +240,27 @@ export class Audio {
       this.tone(f, { t: (this.ctx?.currentTime ?? 0) + i * 0.09, d: 1.2, g: 0.16, wet: 0.8 }),
     );
   }
+  howl(end = false) {
+    this.tone(end ? 420 : 210, { d: end ? 0.5 : 0.9, g: 0.13, a: 0.08, to: end ? 110 : 430, type: 'sawtooth', wet: 0.8 });
+    this.tone(end ? 426 : 214, { d: 0.6, g: 0.08, a: 0.1, to: end ? 100 : 440, type: 'triangle', wet: 0.8 });
+  }
+  growl() {
+    this.tone(74, { d: 0.5, g: 0.2, a: 0.06, to: 52, type: 'sawtooth', wet: 0.3 });
+    this.hiss({ d: 0.45, g: 0.14, f: 240, to: 130, q: 1.2, a: 0.06 });
+  }
+  roar() {
+    for (const [f, k] of [
+      [92, 0.3],
+      [97, 0.26],
+      [141, 0.16],
+    ])
+      this.tone(f, { d: 1.7, g: k, a: 0.12, to: f * 0.5, type: 'sawtooth', wet: 0.7 });
+    this.hiss({ d: 1.6, g: 0.5, f: 700, to: 190, q: 0.6, a: 0.12, wet: 0.8 });
+  }
+  rumble() {
+    this.tone(38, { d: 1.2, g: 0.5, a: 0.25, to: 52 });
+    this.hiss({ d: 1.2, g: 0.45, f: 120, to: 260, q: 0.7, a: 0.35 });
+  }
   gate() {
     for (let i = 0; i < 9; i++)
       this.hiss({ t: (this.ctx?.currentTime ?? 0) + i * 0.3, d: 0.16, g: 0.3, f: 300 + Math.random() * 200, q: 2, wet: 0.5 });
@@ -385,6 +406,28 @@ export class Audio {
         if (s % 2 === 0 && r() < 0.6) this.tone(midi(r.pick(C) + 24), { t, d: 2.2, g: 0.035, bus: this.bus });
         if (s % 16 === 12) this.tone(midi(C[0] + 24), { t, d: 3, g: 0.07, bus: this.bus });
         if (this.intensity > 0.3 && s % 2 === 0) this.drum(t, 0.28 * this.intensity);
+        this.next += q;
+      } else if (this.mood === 'crown') {
+        // low drone, slow drums and a lonely line in the Phrygian mode
+        const ch = [
+            [38, 50, 57, 62],
+            [39, 51, 58, 63],
+            [36, 48, 55, 60],
+            [38, 50, 57, 65],
+          ],
+          bar = Math.floor(s / 8) % 4,
+          C = ch[bar],
+          q = 0.4;
+        if (s % 8 === 0) {
+          this.pad([C[0], C[0] + 7], t, q * 8, 0.17, 'sawtooth', 300);
+          this.pad(C.slice(1), t, q * 8, 0.07, 'sawtooth', 800);
+        }
+        if (s % 8 === 0) this.drum(t, 0.4, 62);
+        if (s % 8 === 5) this.drum(t, 0.22, 74);
+        const mel = [74, 0, 75, 74, 0, 72, 0, 69];
+        if (Math.floor(s / 32) % 2 && mel[s % 8] && bar % 2 === 0)
+          this.tone(midi(mel[s % 8]), { t, d: 1.5, g: 0.055, a: 0.05, type: 'triangle', wet: 0.5, bus: this.bus });
+        if (this.intensity > 0.3 && s % 2 === 0) this.drum(t, 0.3 * this.intensity, 90);
         this.next += q;
       } else if (this.mood === 'boss') {
         const hot = this.intensity,
