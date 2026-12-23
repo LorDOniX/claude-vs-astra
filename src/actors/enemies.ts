@@ -5,7 +5,7 @@ import type { Particles, Rings } from '../gfx/fx';
 import type { Mats } from '../gfx/materials';
 import type { World } from '../world/world';
 import type { Hud } from '../game/hud';
-import { ABBOT, ChoirRig, GUARD, KNIGHT, Pose, Rig } from './rig';
+import { ABBOT, ChoirRig, GUARD, KNIGHT, Pose, Rig, RUSTY } from './rig';
 
 export type StrikeResult = 'miss' | 'hit' | 'counter' | 'dodge';
 export interface Ctx {
@@ -105,7 +105,11 @@ export abstract class Enemy {
     this.hp = Math.ceil(this.max * left);
     this.rest = rest;
   }
-  protected uniforms!: { uFlash: { value: THREE.Color }; uFade: { value: number } };
+  protected uniforms!: { uFlash: { value: THREE.Color }; uFade: { value: number }; uRim?: { value: THREE.Color } };
+  /** Colours the edges of the figure, used for the foes of a later round. */
+  tint(c: THREE.Color) {
+    this.uniforms.uRim?.value.copy(c);
+  }
   abstract think(dt: number, c: Ctx): void;
   abstract hurt(dmg: number, from: THREE.Vector3, kind: Blow, c: Ctx): 'hit' | 'blocked' | 'riposte' | 'dead';
   protected damage(dmg: number, c: Ctx, from: THREE.Vector3) {
@@ -441,9 +445,15 @@ export class Humanoid extends Enemy {
   constructor(
     mats: Mats,
     public kind: 'knight' | 'guard' | 'abbot',
+    elite = false,
   ) {
     super();
-    const st = kind === 'knight' ? { ...KNIGHT, shield: false } : kind === 'guard' ? { ...GUARD, shield: true } : ABBOT;
+    const st =
+      kind === 'knight'
+        ? { ...KNIGHT, shield: false }
+        : kind === 'guard'
+          ? { ...GUARD, shield: true, ...(elite ? RUSTY : {}) }
+          : ABBOT;
     this.rig = new Rig(mats, st);
     this.obj = this.rig.root;
     this.uniforms = this.rig.u;
@@ -452,6 +462,10 @@ export class Humanoid extends Enemy {
     this.r = 0.5 * st.scale;
     this.hp = this.max = kind === 'knight' ? 9 : kind === 'guard' ? 16 : 96;
     this.light = kind === 'knight' ? 2 : kind === 'guard' ? 4 : 8;
+    if (elite) {
+      this.hp = this.max = 24;
+      this.light = 6;
+    }
   }
   begin(s: Step[]) {
     this.steps = s;

@@ -240,6 +240,30 @@ export class Audio {
       this.tone(f, { t: (this.ctx?.currentTime ?? 0) + i * 0.09, d: 1.2, g: 0.16, wet: 0.8 }),
     );
   }
+  /** One syllable of a talking villager; a ghost sounds from afar. */
+  voice(pitch: number, ghost = false) {
+    const f = pitch * (0.9 + Math.random() * 0.28);
+    this.tone(f, {
+      d: 0.09,
+      g: ghost ? 0.05 : 0.085,
+      a: 0.012,
+      to: f * 0.86,
+      type: ghost ? 'sine' : 'triangle',
+      wet: ghost ? 1 : 0.12,
+    });
+    this.tone(f * 2.4, { d: 0.05, g: 0.018, a: 0.01, wet: ghost ? 0.8 : 0 });
+  }
+  chest() {
+    this.hiss({ d: 0.35, g: 0.25, f: 420, to: 260, q: 3, a: 0.05 });
+    this.tone(92, { d: 0.3, g: 0.3, to: 60 });
+    [392, 523, 659, 784].forEach((f, i) =>
+      this.tone(f, { t: (this.ctx?.currentTime ?? 0) + 0.25 + i * 0.1, d: 1.1, g: 0.13, wet: 0.7, type: 'triangle' }),
+    );
+  }
+  pick() {
+    this.note(1047);
+    this.tone(1568, { t: (this.ctx?.currentTime ?? 0) + 0.08, d: 0.6, g: 0.07, wet: 0.7 });
+  }
   howl(end = false) {
     this.tone(end ? 420 : 210, { d: end ? 0.5 : 0.9, g: 0.13, a: 0.08, to: end ? 110 : 430, type: 'sawtooth', wet: 0.8 });
     this.tone(end ? 426 : 214, { d: 0.6, g: 0.08, a: 0.1, to: end ? 100 : 440, type: 'triangle', wet: 0.8 });

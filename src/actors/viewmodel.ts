@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Builder } from '../gfx/builder';
 import type { Mats } from '../gfx/materials';
+import type { Sword } from '../game/gear';
 import { flameMaterial } from '../gfx/fx';
 import { damp, easeInOut, clamp, lerp, TAU } from '../core/util';
 
@@ -49,6 +50,81 @@ const SWINGS: { keys: Key[]; dur: number; hit: number; side: number }[] = [
   },
 ];
 
+/** Colours and proportions of a blade; the movements are shared. */
+interface Blade {
+  /** Width and length as a multiple of the first sword. */
+  w: number;
+  l: number;
+  light: number;
+  dark: number;
+  edge: number;
+  edge2: number;
+  gold: number;
+  gold2: number;
+  gem: number;
+  hot: [number, number, number];
+  dots: string;
+  trail: [number, number, number];
+}
+const BLADES: Record<Sword, Blade> = {
+  dawn: {
+    w: 1,
+    l: 1,
+    light: 0x5468a4,
+    dark: 0x36457c,
+    edge: 0xb8c6ea,
+    edge2: 0x8898c8,
+    gold: 0xd89a4c,
+    gold2: 0xb87a3c,
+    gem: 0x1aa0a8,
+    hot: [1.2, 1.9, 1.9],
+    dots: 'goldGlow',
+    trail: [0.55, 0.75, 1.2],
+  },
+  thorn: {
+    w: 0.58,
+    l: 1.1,
+    light: 0x4f8a68,
+    dark: 0x2c5a48,
+    edge: 0xcdf0d0,
+    edge2: 0x8cc0a0,
+    gold: 0xb8b8c8,
+    gold2: 0x7a7a94,
+    gem: 0x4ab04a,
+    hot: [1.1, 2, 0.8],
+    dots: 'teal',
+    trail: [0.45, 1.15, 0.7],
+  },
+  breaker: {
+    w: 1.62,
+    l: 1.02,
+    light: 0x7a5436,
+    dark: 0x4c3028,
+    edge: 0xf0d098,
+    edge2: 0xc09050,
+    gold: 0x4a4a78,
+    gold2: 0x2c2c54,
+    gem: 0x5a78e0,
+    hot: [0.9, 1.3, 2.2],
+    dots: 'blueGlow',
+    trail: [1.1, 0.8, 0.35],
+  },
+  ember: {
+    w: 1.1,
+    l: 0.9,
+    light: 0x3a2430,
+    dark: 0x22141e,
+    edge: 0xff9a50,
+    edge2: 0xc85a30,
+    gold: 0xa05038,
+    gold2: 0x6a2c28,
+    gem: 0xd84a1a,
+    hot: [2.4, 1.1, 0.4],
+    dots: 'red',
+    trail: [1.5, 0.5, 0.15],
+  },
+};
+
 export class ViewModel {
   scene = new THREE.Scene();
   cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 20);
@@ -75,10 +151,15 @@ export class ViewModel {
   private trailPts: THREE.Vector3[][] = [];
   private fingers: THREE.Group[] = [];
 
-  constructor(mats: Mats) {
+  /** Speed of the cuts, set by the blade in the hand. */
+  rate = 1;
+  private blade = BLADES.dawn;
+
+  constructor(private mats: Mats) {
     this.scene.add(this.hemi, this.key, this.cam);
     this.key.position.set(0.6, 1.6, 1.4);
     this.buildSword(mats);
+    this.buildArm(mats);
     this.buildHand(mats);
     const om = {
       glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 0.42, 0.05) }),
@@ -132,23 +213,36 @@ export class ViewModel {
     this.scene.add(this.trail);
   }
 
+  /** Swaps the sword in the hand. */
+  wield(s: Sword) {
+    if (this.blade === BLADES[s]) return;
+    this.blade = BLADES[s];
+    for (const o of [...this.sword.children]) {
+      o.traverse((x) => (x as THREE.Mesh).geometry?.dispose());
+      o.removeFromParent();
+    }
+    this.buildSword(this.mats);
+  }
   private buildSword(mats: Mats) {
-    const b = new Builder();
+    const b = new Builder(),
+      K = this.blade;
     // diamond section blade with bright bevels
-    const pr = [
-        [0, 0.075],
-        [0.06, 0.066],
-        [0.62, 0.052],
-        [0.74, 0.05],
-        [0.9, 0],
-      ] as const,
+    const pr = (
+        [
+          [0, 0.075],
+          [0.06, 0.066],
+          [0.62, 0.052],
+          [0.74, 0.05],
+          [0.9, 0],
+        ] as const
+      ).map(([y, w]) => [y * K.l, w * K.w]),
       tri: number[] = [],
       col: THREE.Color[] = [];
     const C = {
-      a: new THREE.Color(0x5468a4),
-      b: new THREE.Color(0x36457c),
-      e: new THREE.Color(0xb8c6ea),
-      e2: new THREE.Color(0x8898c8),
+      a: new THREE.Color(K.light),
+      b: new THREE.Color(K.dark),
+      e: new THREE.Color(K.edge),
+      e2: new THREE.Color(K.edge2),
     };
     const quad = (p: number[][], c: THREE.Color) => {
       for (const i of [0, 1, 2, 0, 2, 3]) {
@@ -190,13 +284,13 @@ export class ViewModel {
     g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
     let ci = 0;
     b.add('metal', g, 0, 0.1, 0, { color: () => col[ci++] });
-    for (let i = 0; i < 8; i++) b.gem('goldGlow', 0.0075, 0, 0.27 + i * 0.056, 0.0185, { sz: 0.4 });
+    for (let i = 0; i < 8; i++) b.gem(K.dots, 0.0075, 0, 0.27 + i * 0.056 * K.l, 0.0185, { sz: 0.4 });
     for (const s of [-1, 1]) {
       b.beam('gold', [s * 0.012, 0.13, 0.02], [s * 0.027, 0.33, 0.017], 0.005, 0.004, { color: 0xf0b050 });
       b.beam('gold', [s * 0.05, 0.13, 0.012], [s * 0.027, 0.33, 0.017], 0.005, 0.004, { color: 0xf0b050 });
     }
-    const G = 0xd89a4c,
-      G2 = 0xb87a3c;
+    const G = K.gold,
+      G2 = K.gold2;
     for (const s of [-1, 1]) {
       const pts: [number, number, number][] = [
         [0.03, 0.075, 0],
@@ -231,19 +325,22 @@ export class ViewModel {
     }
     const gem = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      color: 0x1aa0a8,
+      color: K.gem,
       roughness: 0.12,
       metalness: 0.3,
-      emissive: 0x0a7c88,
+      emissive: new THREE.Color(K.gem).multiplyScalar(0.55),
       emissiveIntensity: 0.9,
       envMap: (mats.metal as THREE.MeshStandardMaterial).envMap,
     });
-    this.sword.add(
-      b.build({ ...mats, gem, gemhot: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.9, 1.9) }) }, false),
-    );
+    this.sword.add(b.build({ ...mats, gem, gemhot: new THREE.MeshBasicMaterial({ color: new THREE.Color(...K.hot) }) }, false));
     this.scene.add(this.sword);
-    // forearm is its own part, so it always runs from the grip back to the shoulder
-    const c = new Builder();
+    this.sword.scale.setScalar(0.76);
+  }
+  /** The forearm is its own part, so it always runs from the grip back to the shoulder. */
+  private buildArm(mats: Mats) {
+    const c = new Builder(),
+      G = 0xd89a4c,
+      G2 = 0xb87a3c;
     c.cyl('cloth', 0.036, 0.047, 0.36, 10, 0, 0, 0.24, { rx: Math.PI / 2, color: 0x27406a, smooth: true });
     for (const [z, r] of [
       [0.075, 0.041],
@@ -266,7 +363,6 @@ export class ViewModel {
     c.cyl('cloth', 0.06, 0.05, 0.5, 10, 0, 0, 0.64, { rx: -Math.PI / 2, color: 0x6a1c26, smooth: true });
     this.arm.add(c.build(mats, false));
     this.scene.add(this.arm);
-    this.sword.scale.setScalar(0.76);
   }
 
   private buildHand(mats: Mats) {
@@ -363,7 +459,7 @@ export class ViewModel {
     };
     let p: Key = REST;
     if (this.swing >= 0) {
-      this.swingT += dt;
+      this.swingT += dt * this.rate;
       const w = SWINGS[this.swing];
       if (this.swingT >= w.dur) this.swing = -1;
       else p = E(w.keys, this.swingT);
@@ -414,7 +510,7 @@ export class ViewModel {
     this.arm.position.set(0, -0.035, 0.01).applyMatrix4(this.sword.matrixWorld);
     this.arm.lookAt(0.46, -0.72, -0.12);
     // ribbon behind the blade
-    const tip = new THREE.Vector3(0, 0.98, 0).applyMatrix4(this.sword.matrixWorld),
+    const tip = new THREE.Vector3(0, 0.1 + 0.88 * this.blade.l, 0).applyMatrix4(this.sword.matrixWorld),
       mid = new THREE.Vector3(0, 0.42, 0).applyMatrix4(this.sword.matrixWorld);
     this.trailPts.unshift([mid, tip]);
     if (this.trailPts.length > 14) this.trailPts.pop();
@@ -428,7 +524,8 @@ export class ViewModel {
     const inCut = this.swing >= 0 && this.swingT > 0.06 && this.swingT < SWINGS[this.swing].hit + 0.16;
     const m = this.trail.material as THREE.ShaderMaterial;
     m.uniforms.k.value = damp(m.uniforms.k.value, inCut ? 0.42 : 0, inCut ? 30 : 12, dt);
-    m.uniforms.c.value.setRGB(0.55 + this.riposte * 1.2, 0.75 + this.riposte * 0.4, 1.2 - this.riposte * 0.7);
+    const [cr, cg, cb] = this.blade.trail;
+    m.uniforms.c.value.setRGB(cr + this.riposte * 1.2, cg + this.riposte * 0.4, Math.max(0.2, cb - this.riposte * 0.7));
   }
   orbNdc() {
     return new THREE.Vector3().copy(this.orb.position).project(this.cam);

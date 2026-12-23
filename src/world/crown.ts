@@ -4,6 +4,8 @@ import { Mats, time } from '../gfx/materials';
 import { flameMaterial, motes } from '../gfx/fx';
 import { clamp, damp, fbm2, lerp, makeRng, noise2, Rng, smoothstep, TAU } from '../core/util';
 import { rockGeo } from './props';
+import { Folk } from '../actors/folk';
+import { Chest, Loot } from './finds';
 import { EnemyKind, GlassHeart, World } from './world';
 
 /** A ridge of cooled lava climbs along -Z to a round summit, where the sun hangs in chains. */
@@ -135,6 +137,24 @@ export class Crown extends World {
     E('hound', -124, 6);
     E('guard', -131, 0);
     E('chorister', -136, -4);
+    for (const [kind, z, dx] of [
+      ['hound', -40, -5],
+      ['guard', -70, 0],
+      ['hound', -88, 0],
+      ['chorister', -112, -1],
+      ['knight', -141, 1],
+    ] as const)
+      this.spawns.push({ kind, x: ridgeX(z) + dx, z, yaw: 0, plus: 1 });
+    const at = (dx: number, z: number) => new THREE.Vector3(ridgeX(z) + dx, this.ground(ridgeX(z) + dx, z), z);
+    this.folk.push(new Folk(mats, this, 'pilgrim', at(3.2, -4), -0.9));
+    const chest = (dx: number, z: number, ry: number, loot: Loot, sealed = false) => {
+      const c = new Chest(mats, this, at(dx, z), ry, loot, sealed);
+      this.chests.push(c);
+      this.lamp(c.center.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xffb050, 7, 6);
+    };
+    chest(10.5, -38, -Math.PI / 2, 'ember');
+    chest(-10.3, -123, Math.PI / 2, 'coal', true);
+    chest(-10.5, -75.5, Math.PI / 2, 6);
   }
 
   ground(x: number, z: number) {

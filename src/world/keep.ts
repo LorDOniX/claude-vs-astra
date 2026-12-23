@@ -4,6 +4,8 @@ import { hexFloor, lightPools } from '../gfx/textures';
 import { Mats, time } from '../gfx/materials';
 import { motes } from '../gfx/fx';
 import { clamp, damp, lerp, makeRng, TAU } from '../core/util';
+import { Chest, Loot, Token } from './finds';
+import { Folk } from '../actors/folk';
 import { Bell, Collider, GlassHeart, World } from './world';
 
 /** Nave runs along -Z, two side galleries, a crossing with three bells, stairs, then the round choir. */
@@ -133,6 +135,27 @@ export class Keep extends World {
     E('chorister', 26, -31, 'east');
     E('knight', 22, -28, 'east');
     E('guard', -23, -30, 'west');
+    for (const [kind, x, z, group] of [
+      ['knight', -5, -46, ''],
+      ['chorister', 5, -52, ''],
+      ['knight', -26, -34, 'west'],
+    ] as const)
+      this.spawns.push({ kind, x, z, yaw: 0, group, plus: 1 });
+    const at = (x: number, z: number) => new THREE.Vector3(x, 0, z);
+    this.folk.push(new Folk(mats, this, 'lucie', at(-11.4, -14.5), Math.PI / 2));
+    const chest = (x: number, z: number, ry: number, loot: Loot, sealed = false) => {
+      const c = new Chest(mats, this, at(x, z), ry, loot, sealed);
+      this.chests.push(c);
+      this.lamp(c.center.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xffb050, 9, 7);
+    };
+    chest(12.2, -3, -Math.PI / 2, 5);
+    chest(28.2, -35.2, 0, 'breaker', true);
+    for (const [x, z] of [
+      [11.4, -45],
+      [27, -25.4],
+      [-27, -35],
+    ])
+      this.tokens.push(new Token(mats, this, 'voice', at(x, z)));
   }
   ground(_x: number, z: number) {
     return K.choirY * clamp((K.stair0 - z) / (K.stair0 - K.stair1));

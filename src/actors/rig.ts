@@ -39,6 +39,16 @@ export const GUARD: RigStyle = {
   glow: 0xff7a1a,
   glowK: 2.6,
 };
+/** Rusty Casimir, the marked guard from the smith's quest. */
+export const RUSTY = {
+  scale: 1.38,
+  plate: 0x9a4e30,
+  plate2: 0x5c2a24,
+  trim: 0xe0b060,
+  cloth: 0x2f5a3a,
+  glow: 0x7aff3a,
+  glowK: 2.2,
+};
 export const ABBOT: RigStyle = {
   scale: 1.95,
   plate: 0x3c4a86,

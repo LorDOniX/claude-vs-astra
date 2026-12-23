@@ -3,6 +3,8 @@ import { Builder } from '../gfx/builder';
 import { Flames, Rings } from '../gfx/fx';
 import { damp, TAU } from '../core/util';
 import type { Mats } from '../gfx/materials';
+import type { Folk } from '../actors/folk';
+import type { Chest, Token } from './finds';
 
 export interface Lamp {
   p: THREE.Vector3;
@@ -22,6 +24,10 @@ export interface Spawn {
   yaw?: number;
   group?: string;
   hold?: boolean;
+  /** The marked foe of a side quest. */
+  elite?: boolean;
+  /** Stands here only from this round of the journey on. */
+  plus?: number;
 }
 
 export abstract class World {
@@ -32,6 +38,9 @@ export abstract class World {
   spawns: Spawn[] = [];
   hearts: GlassHeart[] = [];
   bells: Bell[] = [];
+  chests: Chest[] = [];
+  tokens: Token[] = [];
+  folk: Folk[] = [];
   updaters: ((dt: number, t: number, cam: THREE.Camera) => void)[] = [];
   sun = new THREE.DirectionalLight(0xffffff, 1);
   start = { x: 0, z: 0, yaw: 0 };
@@ -123,6 +132,9 @@ export abstract class World {
     for (const u of this.updaters) u(dt, t, cam);
     for (const b of this.bells) b.update(dt, t);
     for (const h of this.hearts) h.update(dt, t);
+    for (const c of this.chests) c.update(dt, t);
+    for (const k of this.tokens) k.update(dt, t);
+    for (const f of this.folk) f.update(dt, t, cam.position);
   }
 }
 

@@ -5,6 +5,8 @@ import { Mats, time } from '../gfx/materials';
 import { motes } from '../gfx/fx';
 import { makeRng, smoothstep, fbm2, noise2, clamp, lerp, TAU, Rng } from '../core/util';
 import { World, Bell, GlassHeart } from './world';
+import { Chest, Loot, Token, TokenKind } from './finds';
+import { Folk, FolkId } from '../actors/folk';
 import { sky } from './sky';
 import * as P from './props';
 
@@ -60,6 +62,7 @@ export class Vale extends World {
     this.village(rng);
     this.castle();
     this.gateCol = this.obb(0, GATE_Z + 1, 5.2, 1.0);
+    this.people();
     this.nature(rng);
     this.grassField(makeRng(8));
     this.water();
@@ -314,6 +317,46 @@ export class Vale extends World {
     K('knight', -219, 3.4);
     K('chorister', -227, 0.5);
     K('guard', -223, -3.2);
+    // new foes go to the end, a saved journey remembers the fallen by their place in this list
+    this.spawns.push({ kind: 'guard', x: pathX(-146) + 13, z: -146, yaw: Math.PI / 2, elite: true });
+    const more = (kind: 'knight' | 'chorister' | 'guard', z: number, dx: number) =>
+      this.spawns.push({ kind, x: pathX(z) + dx, z, yaw: 0, plus: 1 });
+    more('knight', -62, 1);
+    more('chorister', -99, -1.5);
+    more('guard', -131, 1.5);
+    more('knight', -198, 1);
+    more('knight', -224, 4);
+  }
+
+  /** Villagers, chests and the things their side quests ask for. */
+  private people() {
+    const at = (dx: number, z: number) => {
+      const x = pathX(z) + dx;
+      return new THREE.Vector3(x, land(x, z), z);
+    };
+    const who = (id: FolkId, dx: number, z: number, yaw: number) => this.folk.push(new Folk(this.mats, this, id, at(dx, z), yaw));
+    who('tobias', -2.9, -11, 1.1);
+    who('hana', -8.6, -54, 1.3);
+    who('borek', 3.9, -83.5, -1.4);
+    who('marta', -5, -112, 0.9);
+    who('vitek', 4.2, -123, -0.5);
+    const chest = (dx: number, z: number, ry: number, loot: Loot, sealed = false) => {
+      const c = new Chest(this.mats, this, at(dx, z), ry, loot, sealed);
+      this.chests.push(c);
+      this.lamp(c.center.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xffb050, 7, 6);
+    };
+    chest(-18, -14.3, Math.PI / 2, 4);
+    chest(18.2, -54.5, -Math.PI / 2, 'thorn', true);
+    chest(16.5, -215, -Math.PI / 2, 'wind');
+    const thing = (kind: TokenKind, dx: number, z: number, side = 1) =>
+      this.tokens.push(new Token(this.mats, this, kind, at(dx, z), side));
+    thing('lamp', 4.2, -31, -1);
+    thing('lamp', -4.2, -66, 1);
+    thing('lamp', -4.4, -104, 1);
+    thing('lamp', 4.2, -133, -1);
+    thing('flower', -14, -65);
+    thing('flower', 18.5, -104.3);
+    thing('flower', -17.5, -147);
   }
 
   private windmill(b: Builder, x: number, z: number) {
