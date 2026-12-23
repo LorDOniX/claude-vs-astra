@@ -18,21 +18,29 @@ import { flameMaterial, Particles, Rings, setPointScale } from '../gfx/fx';
 import { Post } from '../gfx/post';
 import { GATE_Z, land, pathX, Vale } from '../world/vale';
 import { K, Keep } from '../world/keep';
+import { C, Crown, SunBrazier } from '../world/crown';
 import type { Bell, World } from '../world/world';
 import { ViewModel } from '../actors/viewmodel';
 import { Abbot, Blow, Chorister, Ctx, Enemy, Humanoid, StrikeResult } from '../actors/enemies';
+import { AshHound, Wyrm } from '../actors/beasts';
 import { phoenix } from '../actors/rig';
 import { Hud } from './hud';
 import { canBuy, noUps, Path, PATHS, power, price, Ups } from './upgrades';
 
-type Quest = 'bells' | 'enter' | 'wheels' | 'chime' | 'climb' | 'abbot' | 'seals' | 'last' | 'ending';
+type Quest =
+  | ('bells' | 'enter')
+  | ('wheels' | 'chime' | 'climb' | 'abbot' | 'seals' | 'last')
+  | ('braziers' | 'ascend' | 'wyrm' | 'altars' | 'dawn')
+  | 'ending';
+/** Quests that are a boss fight; a save stores the step before them. */
+const BEFORE: Partial<Record<Quest, Quest>> = { abbot: 'climb', seals: 'climb', wyrm: 'ascend', altars: 'ascend' };
 type Mode = 'title' | 'play' | 'pause' | 'dead' | 'ending';
 interface Bolt {
   m: THREE.Object3D;
   p: THREE.Vector3;
   v: THREE.Vector3;
   life: number;
-  kind: 'sun' | 'note' | 'feather' | 'wave';
+  kind: 'sun' | 'note' | 'feather' | 'ember' | 'wave';
   owner: Enemy | null;
   /** Foes a piercing wave has already cut. */
   cut?: Set<Enemy>;
@@ -75,6 +83,8 @@ export class Game implements Ctx {
   world!: World;
   vale!: Vale;
   keep: Keep | null = null;
+  crown: Crown | null = null;
+  wyrm: Wyrm | null = null;
   enemies: Enemy[] = [];
   t = 0;
   mode: Mode = 'title';
@@ -111,6 +121,7 @@ export class Game implements Ctx {
   private stop = 0;
   private hurtK = 0;
   private white = 0;
+  private whiteTo = 0;
   private black = 1;
   private blackTo = 0;
   private stepAcc = 0;
@@ -209,7 +220,12 @@ export class Game implements Ctx {
     w.hearts.forEach((h, i) => (h.taken = this.taken[area].includes(i)));
     for (const [i, s] of w.spawns.entries()) {
       if (this.fallen[area].includes(i)) continue;
-      const e = s.kind === 'chorister' ? new Chorister(this.mats) : new Humanoid(this.mats, s.kind);
+      const e =
+        s.kind === 'chorister'
+          ? new Chorister(this.mats)
+          : s.kind === 'hound'
+            ? new AshHound(this.mats)
+            : new Humanoid(this.mats, s.kind);
       e.spawn(w, s.x, s.z, s.yaw ?? 0);
       e.group = s.group ?? '';
       e.id = i;
@@ -228,7 +244,11 @@ export class Game implements Ctx {
       l.l = null;
       l.k = 0;
     });
-    this.vm.setLight(1, w === this.vale ? new THREE.Color(0xa8a4f0) : new THREE.Color(0xa898ff), w === this.vale ? 1.35 : 1.5);
+    this.vm.setLight(
+      1,
+      new THREE.Color(w === this.vale ? 0xa8a4f0 : w === this.crown ? 0xd0a0b0 : 0xa898ff),
+      w === this.vale ? 1.35 : w === this.crown ? 1.4 : 1.5,
+    );
     // compile everything now so the first fight does not stutter
     for (const e of this.enemies) e.obj.visible = true;
     this.r.compile(w.scene, this.cam);
@@ -238,7 +258,7 @@ export class Game implements Ctx {
     this.persist();
   }
   private areaOf(w: World): Area {
-    return w === this.vale ? 'vale' : 'keep';
+    return w === this.vale ? 'vale' : w === this.crown ? 'crown' : 'keep';
   }
   /** Writes the progress. A boss fight is stored as the moment before it. */
   private persist() {
@@ -246,10 +266,11 @@ export class Game implements Ctx {
     saveProgress({
       v: 1,
       area: this.areaOf(this.world),
-      quest: this.quest === 'abbot' || this.quest === 'seals' ? 'climb' : this.quest,
+      quest: BEFORE[this.quest] ?? this.quest,
       check: { x: this.check.x, z: this.check.z, yaw: this.check.yaw },
       bells: this.vale.bells.map((b) => b.rung),
       wheels: this.keep ? this.keep.wheels.map((w) => w.turned) : [],
+      braziers: this.crown ? this.crown.braziers.map((b) => b.lit) : [],
       fallen: this.fallen,
       hearts: this.taken,
       stats: this.stats,
@@ -309,6 +330,16 @@ export class Game implements Ctx {
         this.hud.objective('oEnter');
       } else this.hud.objective('oBells', `${p.bells.filter(Boolean).length} / 3`);
       this.hud.card('vale', 'valeSub', 3.5);
+    } else if (p.area === 'crown') {
+      const c = (this.crown = new Crown(this.mats));
+      c.braziers.forEach((b, i) => (b.lit = !!p.braziers[i]));
+      this.enter(c);
+      if (this.quest === 'dawn') this.dawn(1.5);
+      else if (this.quest === 'ascend') {
+        c.gate.target = 1;
+        this.hud.objective('oAscend');
+      } else this.hud.objective('oBraziers', `${c.braziers.filter((b) => b.lit).length} / 3`);
+      this.hud.card('crown', 'crownSub', 3.5);
     } else {
       const k = (this.keep = new Keep(this.mats));
       k.wheels.forEach((w, i) => p.wheels[i] && w.turn());
@@ -652,13 +683,11 @@ export class Game implements Ctx {
     this.audio.setMood(
       this.mode === 'ending'
         ? 'dawn'
-        : this.quest === 'last'
+        : this.quest === 'last' || this.quest === 'dawn'
           ? 'silence'
-          : this.quest === 'abbot' || this.quest === 'seals'
+          : BEFORE[this.quest]
             ? 'boss'
-            : this.world === this.vale
-              ? 'vale'
-              : 'keep',
+            : this.areaOf(this.world),
     );
   }
   restart() {
@@ -669,6 +698,8 @@ export class Game implements Ctx {
       this.taken = emptyLists();
       const old = this.vale;
       this.keep = null;
+      this.crown = null;
+      this.wyrm = null;
       this.quest = 'bells';
       this.stats = { kills: 0, hearts: 0, counters: 0 };
       this.setUps(noUps(), 0);
@@ -676,6 +707,7 @@ export class Game implements Ctx {
       this.abbot = null;
       this.bird = null;
       this.lastBellT = -1;
+      this.whiteTo = 0;
       this.hintsSeen.clear();
       this.chime = { order: [1, 2, 0], play: -1, t: 0, idx: 0, idle: 0, started: false };
       this.hud.hideWin();
@@ -765,6 +797,12 @@ export class Game implements Ctx {
     });
   }
   private aimDist = 0;
+  /** Braziers that a sunfire can light now. */
+  private coldBraziers(): SunBrazier[] {
+    const c = this.crown;
+    if (!c || this.world !== c) return [];
+    return (this.quest === 'altars' ? c.altars : c.braziers).filter((b) => !b.lit);
+  }
   /** Gentle aim assistance: bells, wheels, seals and foes close to the crosshair. */
   private aimTarget(): THREE.Vector3 | null {
     const o = this.cam.position,
@@ -789,6 +827,7 @@ export class Game implements Ctx {
       for (const w of this.keep.wheels) if (!w.turned) test(w.center, 1.7, 45);
       for (const s of this.keep.seals) if (s.alive) test(s.center, 1.3, 60);
     }
+    for (const b of this.coldBraziers()) test(b.center, 1.3, 60);
     for (const e of this.enemies) if (e.alive && e.obj.visible) test(e.mid(0.6), e.r * 1.1, 48);
     return best;
   }
@@ -815,13 +854,17 @@ export class Game implements Ctx {
     if (s.i === 2 && this.pow.wave) this.wave();
     for (const e of this.enemies) {
       if (!e.alive || !e.obj.visible) continue;
-      const dx = e.pos.x - P.pos.x,
-        dz = e.pos.z - P.pos.z,
-        d = Math.hypot(dx, dz),
-        reach = this.pow.reach + e.r;
-      if (d > reach || e.obj.position.y - P.pos.y > 2.3) continue;
+      const head = { x: e.pos.x, z: e.pos.z, r: e.r },
+        within = (o: { x: number; z: number; r: number }) => Math.hypot(o.x - P.pos.x, o.z - P.pos.z) <= this.pow.reach + o.r;
+      // a raised head is out of reach, but the body under it is not
+      const low = e.obj.position.y - P.pos.y <= 2.3 && within(head),
+        o = low ? head : e.column && within(e.column) ? e.column : null;
+      if (!o) continue;
+      const dx = o.x - P.pos.x,
+        dz = o.z - P.pos.z,
+        d = Math.hypot(dx, dz);
       if (d > 0.9 && (dx * f.x + dz * f.z) / d < (s.i === 2 ? this.pow.arc + 0.3 : this.pow.arc)) continue;
-      const res = e.hurt(dmg, P.pos, kind, this);
+      const res = e.hurt(low ? dmg : 1, P.pos, kind, this);
       any = true;
       if (res !== 'blocked') {
         this.audio.hit(s.i === 2 || res === 'riposte');
@@ -949,13 +992,22 @@ export class Game implements Ctx {
     }
     return true;
   }
-  shoot(from: THREE.Vector3, vel: THREE.Vector3, kind: 'note' | 'feather', owner: Enemy) {
+  shoot(from: THREE.Vector3, vel: THREE.Vector3, kind: 'note' | 'feather' | 'ember', owner: Enemy) {
     let m: THREE.Object3D;
     if (kind === 'note') {
       m = new THREE.Group();
       m.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), this.mats.blueGlow));
       const r = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.02, 4, 18), this.mats.blueGlow);
       m.add(r);
+    } else if (kind === 'ember') {
+      m = new THREE.Group();
+      m.add(
+        new THREE.Mesh(
+          new THREE.IcosahedronGeometry(0.26, 1),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.75, 0.12) }),
+        ),
+        new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 0), new THREE.MeshBasicMaterial({ color: 0x24141c, wireframe: true })),
+      );
     } else {
       const g = new THREE.ConeGeometry(0.09, 1.0, 4);
       g.rotateX(Math.PI / 2);
@@ -968,6 +1020,7 @@ export class Game implements Ctx {
     this.world.scene.add(m);
     this.bolts.push({ m, p: from.clone(), v: vel.clone(), life: 4, kind, owner, turned: false, trail: 0 });
     if (kind === 'note') this.see('deflect', 'hDeflect', 4);
+    if (kind === 'ember') this.see('ember', 'hEmber', 4);
   }
   shock(x: number, y: number, z: number, speed: number, max: number) {
     const g = new THREE.Group(),
@@ -1008,6 +1061,18 @@ export class Game implements Ctx {
     this.stats.kills++;
     this.gain(e.light, e.mid());
     if (e.id >= 0) this.fallen[this.areaOf(this.world)].push(e.id);
+    if (e === this.wyrm) {
+      this.stop = 0.3;
+      this.shake(1.2);
+      this.hud.bossBar(false);
+      this.quest = 'dawn';
+      for (const b of this.bolts) b.life = 0;
+      for (const s of this.shocks) s.r = 999;
+      this.persist();
+      this.mood();
+      this.dawn(2.2);
+      return;
+    }
     if (e.boss) {
       this.stop = 0.25;
       this.audio.bell(98, 0.9, 1.4);
@@ -1083,7 +1148,7 @@ export class Game implements Ctx {
     const k = this.keep!,
       i = k.chimes.indexOf(b);
     if (b === k.lastBell) {
-      if (this.quest === 'last' && this.lastBellT >= 0) this.finale();
+      if (this.quest === 'last' && this.lastBellT >= 0) this.toCrown();
       return;
     }
     if (i >= 0 && this.quest === 'chime' && this.chime.started && this.chime.play < 0) {
@@ -1194,6 +1259,113 @@ export class Game implements Ctx {
     this.mood();
     this.save(0, K.stair1 - 1.5, 0);
   }
+  /** The last bell rings, but the sun stays chained; its light carries the wayfarer to the ridge. */
+  private toCrown() {
+    this.quest = 'braziers';
+    this.audio.bell(65, 1, 2);
+    this.shake(1);
+    this.hud.clear();
+    this.hud.say('quote2', 4.5, 5);
+    this.player.inv = 6;
+    this.whiteTo = 1;
+    this.after(() => {
+      const P = this.player;
+      this.keep!.lastBell.lit = 0.35;
+      this.crown = new Crown(this.mats);
+      P.hp = P.max;
+      this.enter(this.crown);
+      this.whiteTo = 0;
+      this.hud.objective('oBraziers', '0 / 3');
+      this.hud.card('crown', 'crownSub', 4.5);
+      this.hud.say('hBrazier', 6, 2);
+      this.mood();
+    }, 2.6);
+  }
+  /** Lights a brazier on the ridge or an altar in the arena. */
+  private light3(b: SunBrazier) {
+    const c = this.crown!,
+      P = this.player;
+    b.lit = true;
+    this.audio.bell(this.quest === 'altars' ? 392 : 262, 0.5);
+    this.audio.boom(0.6);
+    this.rings.spawn(b.center, GOLD, 5, 0.9);
+    this.parts.burst(b.center, 50, SUN, 6, 0.18, 1.1, 1);
+    this.flash(b.center, 120);
+    this.shake(0.3);
+    if (this.quest === 'altars') {
+      const n = c.altars.filter((x) => x.lit).length;
+      this.hud.objective('oAltars', `${n} / 3`);
+      if (n < 3) return;
+      this.quest = 'wyrm';
+      c.dark.target = 0;
+      this.hud.objective('wyrm');
+      this.hud.say('hDragged', 3.5, 5);
+      this.wyrm!.breakWard(this);
+      return;
+    }
+    const n = c.braziers.filter((x) => x.lit).length;
+    P.hp = P.max;
+    this.hud.objective('oBraziers', `${n} / 3`);
+    this.hud.say((['fire1', 'fire2', 'fire3'] as const)[n - 1], 2.6, 3, `   ·   ${n} / 3`);
+    if (n === 3) this.quest = 'ascend';
+    this.save(b.center.x + 2.2, b.center.z + 1.8, 0);
+    for (const e of this.enemies) if (e.alive && e.dist(b.center) < 22) e.wake(this);
+    if (n === 3)
+      this.after(() => {
+        c.gate.target = 1;
+        this.audio.gate();
+        this.hud.objective('oAscend');
+        this.hud.say('hThorns', 4, 3);
+      }, 1.5);
+  }
+  private startWyrm() {
+    const c = this.crown!,
+      place = { x: 0, z: C.arenaZ, r: C.arenaR, y: C.top };
+    c.gate.target = 0;
+    this.quest = 'wyrm';
+    if (!this.wyrm) {
+      this.wyrm = new Wyrm(this.mats, place);
+      this.wyrm.spawn(c, place.x, place.z, 0);
+      this.tune(this.wyrm);
+      this.enemies.push(this.wyrm);
+      this.wyrm.onPhase = (n) => {
+        const P = this.player;
+        if (n === 2) {
+          this.quest = 'altars';
+          c.altars.forEach((a) => (a.lit = false));
+          c.dark.target = 1;
+          P.hp = Math.min(P.max, P.hp + 2);
+          this.hud.objective('oAltars', '0 / 3');
+          this.hud.card('eclipse', 'eclipseSub', 3.5);
+          this.hud.say('hAltars', 5, 4);
+        } else {
+          P.hp = Math.min(P.max, P.hp + 1);
+          this.hud.card('frenzy', 'frenzySub', 3);
+        }
+      };
+    }
+    this.wyrm.reset();
+    this.wyrm.aggro = true;
+    this.wyrm.intro = 4.2;
+    this.hud.objective('wyrm');
+    this.hud.card('wyrm', 'wyrmSub', 3.8);
+    this.audio.bell(82, 0.8, 1.4);
+    this.shake(0.8);
+    this.mood();
+    this.save(0, C.gateZ + 5, 0);
+  }
+  /** The chains break and, after a moment of quiet, the ending begins. */
+  private dawn(wait: number) {
+    this.hud.clear();
+    this.after(() => {
+      this.crown!.release();
+      this.audio.shatter();
+      this.audio.bell(131, 0.8, 1.8);
+      this.shake(0.9);
+      this.hud.card('free', 'freeSub', 4);
+    }, wait);
+    this.after(() => this.finale(), wait + 5.5);
+  }
   private finale() {
     this.quest = 'ending';
     this.audio.bell(65, 1, 2);
@@ -1207,7 +1379,7 @@ export class Game implements Ctx {
     this.mood();
   }
   private toVale() {
-    for (const e of this.enemies) e.obj.removeFromParent();
+    for (const e of this.enemies) e.remove();
     this.world = this.vale;
     const v = this.vale;
     v.scene.add(this.parts.mesh, this.rings.group, ...this.lampPool, this.orbL, this.flashL);
@@ -1251,6 +1423,17 @@ export class Game implements Ctx {
         this.hud.bossBar(false);
         this.hud.objective('oClimb');
         this.save(0, K.stair0 + 1, 0);
+        this.mood();
+      }
+      if (this.quest === 'wyrm' || this.quest === 'altars') {
+        const c = this.crown!;
+        this.quest = 'ascend';
+        c.gate.target = 1;
+        c.altars.forEach((a) => (a.lit = true));
+        c.dark.target = 0;
+        this.wyrm!.reset();
+        this.hud.bossBar(false);
+        this.hud.objective('oAscend');
         this.mood();
       }
       for (const e of this.enemies) if (e.alive) e.reset();
@@ -1312,22 +1495,25 @@ export class Game implements Ctx {
     this.world.update(dt, this.t, this.cam);
     this.sealLinks();
     this.lights(dt0);
-    this.audio.intensity =
-      this.quest === 'abbot' || this.quest === 'seals'
-        ? this.abbot && this.abbot.phase > 1
-          ? 1
-          : 0.4
-        : damp(
-            this.audio.intensity,
-            this.enemies.some((e) => e.alive && e.aggro && e.dist(this.player.pos) < 24) ? 1 : 0,
-            1.5,
-            dt0,
-          );
+    this.audio.intensity = BEFORE[this.quest]
+      ? (this.foe?.phase ?? 1) > 1
+        ? 1
+        : 0.4
+      : damp(
+          this.audio.intensity,
+          this.enemies.some((e) => e.alive && e.aggro && e.dist(this.player.pos) < 24) ? 1 : 0,
+          1.5,
+          dt0,
+        );
     this.audio.update();
     if (this.mode === 'dead') this.deadT += dt0;
     this.hurtK = damp(this.hurtK, 0, 2.8, dt0);
     this.hudTick(dt0);
     this.render(dt0);
+  }
+  /** The boss of the current fight. */
+  private get foe(): Abbot | Wyrm | null {
+    return this.world === this.crown ? this.wyrm : this.abbot;
   }
   private movePlayer(dt: number, dt0: number) {
     const P = this.player,
@@ -1372,6 +1558,17 @@ export class Game implements Ctx {
         if (d < m && d > 0.01) {
           P.pos.x += (dx / d) * (m - d);
           P.pos.z += (dz / d) * (m - d);
+        }
+      }
+    for (const e of this.enemies)
+      if (e.alive && e.column) {
+        const dx = P.pos.x - e.column.x,
+          dz = P.pos.z - e.column.z,
+          d = Math.hypot(dx, dz) || 0.01,
+          m = e.column.r + 0.42;
+        if (d < m) {
+          P.pos.x = e.column.x + (dx / d) * m;
+          P.pos.z = e.column.z + (dz / d) * m;
         }
       }
     P.speed = dt > 0 ? Math.hypot(P.pos.x - ox, P.pos.z - oz) / dt : 0;
@@ -1439,6 +1636,13 @@ export class Game implements Ctx {
           this.hud.say('hWheels', 6, 2);
           this.mood();
         });
+      return;
+    }
+    if (this.world === this.crown) {
+      const c = this.crown;
+      if (this.quest === 'braziers' || this.quest === 'altars')
+        for (const b of this.coldBraziers()) if (b.center.distanceTo(this.cam.position) < 15) this.hud.say('hBrazier', 0.4, 1);
+      if (this.quest === 'ascend' && c.gate.open > 0.5 && z < C.arenaZ + C.arenaR - 6) this.startWyrm();
       return;
     }
     const k = this.keep!;
@@ -1510,13 +1714,13 @@ export class Game implements Ctx {
         this.flashL.position.copy(b.p);
         this.flashL.color.set(0xff9a40);
         this.flashL.intensity = Math.max(this.flashL.intensity, 26);
-      } else if (b.kind === 'note') b.m.children[1].rotation.set(this.t * 5, this.t * 6, 0);
+      } else if (b.kind === 'note' || b.kind === 'ember') b.m.children[1].rotation.set(this.t * 5, this.t * 6, 0);
       else if (b.kind === 'wave') b.m.scale.setScalar(1 + (0.62 - b.life) * 0.9);
       else b.m.lookAt(b.p.clone().add(b.v));
       b.trail -= dt;
       if (b.trail < 0) {
         b.trail = 0.016;
-        const c = b.kind === 'sun' || b.kind === 'wave' ? SUN : b.kind === 'note' ? BLUE : CRIM;
+        const c = b.kind === 'sun' || b.kind === 'wave' || b.kind === 'ember' ? SUN : b.kind === 'note' ? BLUE : CRIM;
         this.parts.spawn(
           b.p.x,
           b.p.y,
@@ -1563,8 +1767,15 @@ export class Game implements Ctx {
       for (const e of this.enemies)
         if (e.alive && e.obj.visible) {
           const y0 = e.obj.position.y;
-          if (Math.hypot(p.x - e.pos.x, p.z - e.pos.z) < e.r + 0.4 && p.y > y0 - 0.2 && p.y < y0 + e.height + 0.3) {
-            const res = e.hurt(b.turned ? 3 : this.pow.fireDmg, b.p.clone().sub(b.v), b.turned ? 'note' : 'fire', this);
+          const c = e.column,
+            body = c && Math.hypot(p.x - c.x, p.z - c.z) < c.r + 0.3 && p.y < e.pos.y + c.top;
+          if ((Math.hypot(p.x - e.pos.x, p.z - e.pos.z) < e.r + 0.4 && p.y > y0 - 0.2 && p.y < y0 + e.height + 0.3) || body) {
+            const res = e.hurt(
+              body ? 1 : b.turned ? 3 : this.pow.fireDmg,
+              b.p.clone().sub(b.v),
+              b.turned ? 'note' : 'fire',
+              this,
+            );
             boom(b.turned ? BLUE : SUN, 6);
             if (b.kind === 'sun' && this.pow.blast) this.blast(p, e);
             if (res !== 'blocked') this.hud.hitMark();
@@ -1576,6 +1787,12 @@ export class Game implements Ctx {
           if (p.distanceTo(x.center) < 1.15 * x.scale) {
             boom(SUN, 5);
             this.ring(x, eye);
+            return true;
+          }
+        for (const x of this.coldBraziers())
+          if (p.distanceTo(x.center) < 2) {
+            boom(SUN, 6);
+            this.light3(x);
             return true;
           }
         if (this.keep && this.world === this.keep) {
@@ -1615,13 +1832,13 @@ export class Game implements Ctx {
       if (d < 0.62) {
         if (P.inv > 0) return false;
         this.hurtPlayer(1, p.clone().sub(b.v));
-        boom(b.kind === 'note' ? BLUE : CRIM, 4);
+        boom(b.kind === 'note' ? BLUE : b.kind === 'ember' ? SUN : CRIM, 4);
         return true;
       }
     }
     if (p.y < this.world.ground(p.x, p.z) + 0.05) {
       p.y += 0.1;
-      boom(b.kind === 'sun' ? SUN : BLUE, 4);
+      boom(b.kind === 'sun' || b.kind === 'ember' ? SUN : BLUE, 4);
       return true;
     }
     if (p.y < this.world.ground(p.x, p.z) + 3.6 && this.world.solid(p.x, p.z)) {
@@ -1828,7 +2045,8 @@ export class Game implements Ctx {
       gy = this.world.ground(clamp(c.x, -20, 20), c.z);
     s.target.position.set(cx, gy, cz);
     s.position.set(cx + 38, gy + 46, cz - 20);
-    if (this.world !== this.vale) s.position.set(cx + 10, gy + 60, cz + 16);
+    if (this.world === this.keep) s.position.set(cx + 10, gy + 60, cz + 16);
+    if (this.world === this.crown) s.position.set(cx + 14, gy + 40, cz - 44);
     s.target.updateMatrixWorld();
   }
   private target(): THREE.Vector3 | null {
@@ -1836,8 +2054,14 @@ export class Game implements Ctx {
       if (this.quest === 'enter') return new THREE.Vector3(0, 0, GATE_Z);
       return this.vale.bells.find((b) => !b.rung)?.center ?? null;
     }
-    const k = this.keep!,
-      p = this.player.pos;
+    const p = this.player.pos;
+    if (this.world === this.crown) {
+      if (this.quest === 'ascend') return new THREE.Vector3(0, C.top, p.z > C.gateZ + 2 ? C.gateZ : C.arenaZ);
+      if (this.quest === 'braziers' || this.quest === 'altars')
+        return this.coldBraziers().sort((a, b) => a.center.distanceTo(p) - b.center.distanceTo(p))[0]?.center ?? null;
+      return this.quest === 'wyrm' ? (this.wyrm?.pos ?? null) : null;
+    }
+    const k = this.keep!;
     if (this.quest === 'wheels') {
       const w = k.wheels.filter((x) => !x.turned).sort((a, b) => a.center.distanceTo(p) - b.center.distanceTo(p))[0];
       return w?.center ?? null;
@@ -1859,8 +2083,8 @@ export class Game implements Ctx {
     }
     this.hud.health(P.hp, P.max);
     this.hud.frame(dt, P.stam, P.cd, b, this.mode === 'play' && !!this.aimTarget());
-    const a = this.abbot;
-    if (a && (this.quest === 'abbot' || this.quest === 'seals')) this.hud.bossBar(a.intro < 1.6, clamp(a.hp / a.max), a.ward);
+    const a = this.foe;
+    if (a && BEFORE[this.quest]) this.hud.bossBar(a.intro < 1.6, clamp(a.hp / a.max), a.ward);
   }
   private render(dt: number) {
     const u = this.post.final.uniforms,
@@ -1870,6 +2094,7 @@ export class Game implements Ctx {
       P.alive && P.hp <= 2 && this.mode === 'play' ? 0.22 + Math.sin(this.t * 4) * 0.08 : 0,
       P.alive ? 0 : 0.6,
     );
+    if (this.mode !== 'ending') this.white = damp(this.white, this.whiteTo, this.whiteTo ? 2.2 : 1.6, dt);
     u.uWhite.value = this.white;
     u.uBlack.value = this.black;
     u.uDash.value = damp(u.uDash.value, P.dash > 0 ? 1 : 0, 14, dt);

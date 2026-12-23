@@ -2,8 +2,8 @@
 import { noUps, PATHS, type Ups } from '../game/upgrades';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
-export type Area = 'vale' | 'keep';
-export const AREAS: Area[] = ['vale', 'keep'];
+export type Area = 'vale' | 'keep' | 'crown';
+export const AREAS: Area[] = ['vale', 'keep', 'crown'];
 
 export interface Settings {
   /** Multiplier of the base mouse sensitivity. */
@@ -20,6 +20,7 @@ export interface Progress {
   check: { x: number; z: number; yaw: number };
   bells: boolean[];
   wheels: boolean[];
+  braziers: boolean[];
   /** Indexes of defeated enemies and collected hearts, per area. */
   fallen: Record<Area, number[]>;
   hearts: Record<Area, number[]>;
@@ -53,7 +54,7 @@ const write = (key: string, v: unknown) => {
 const num = (v: unknown, min: number, max: number, def: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
 
-export const emptyLists = (): Record<Area, number[]> => ({ vale: [], keep: [] });
+export const emptyLists = (): Record<Area, number[]> => ({ vale: [], keep: [], crown: [] });
 
 export function loadSettings(): Settings {
   const s = (read('wayfarer.settings') ?? {}) as Partial<Settings>;
@@ -71,7 +72,7 @@ export function loadProgress(): Progress | null {
   // anything that does not look like a save of this version is ignored rather than half loaded
   if (!p || p.v !== 1 || !AREAS.includes(p.area) || typeof p.quest !== 'string') return null;
   if (!p.check || ![p.check.x, p.check.z, p.check.yaw].every(Number.isFinite)) return null;
-  if (!Array.isArray(p.bells) || !Array.isArray(p.wheels) || !p.stats) return null;
+  if (!Array.isArray(p.bells) || !Array.isArray(p.wheels) || !Array.isArray(p.braziers) || !p.stats) return null;
   for (const a of AREAS) if (!Array.isArray(p.fallen?.[a]) || !Array.isArray(p.hearts?.[a])) return null;
   p.light = num(p.light, 0, 9999, 0);
   const ups = noUps();

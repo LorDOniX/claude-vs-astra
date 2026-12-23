@@ -168,6 +168,7 @@ export class Hud {
   private place(p: Progress) {
     const t = T(),
       n = p.bells.filter(Boolean).length;
+    if (p.area === 'crown') return `${t.crown}   ·   ${p.braziers.filter(Boolean).length} / 3`;
     return p.area === 'vale' ? `${t.vale}   ·   ${n} / 3` : p.quest === 'climb' || p.quest === 'last' ? t.choir : t.keep;
   }
   playing(on: boolean) {
