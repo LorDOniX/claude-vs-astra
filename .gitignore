@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-single
+
+# sestavená hra v jednom souboru (npm run build:single) a video s předlohou
+Wayfarer.html
+*.mp4
