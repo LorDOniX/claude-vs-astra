@@ -29,8 +29,15 @@ npm run dev
 | Tab | průvodce |
 | L (v menu) | čeština / angličtina |
 | Q | kvalita grafiky |
+| C | uzamknout nebo uvolnit myš |
 | M | zvuk |
 | Esc | pauza |
+
+## Uzamčení myši
+
+Po kliknutí do hry se myš uzamkne: kurzor zmizí a otáčet se dá bez omezení. Klávesa Esc ji uvolní a hru pozastaví.
+Volbu najdeš v menu, ve hře ji přepíná klávesa C. Některá vložená okna a náhledy uzamčení nedovolí,
+hra to pak oznámí a otáčí se najetím kurzoru k okraji obrazu. V Chromu a Edgi uzamčení funguje.
 
 ## Kde co je
 

@@ -15,6 +15,7 @@ const EN = {
     ['Tab', 'Guide'],
     ['M', 'Sound'],
     ['Q', 'Graphics quality'],
+    ['C', 'Lock or free the mouse'],
   ],
   guide: 'Guide',
   guideTips: [
@@ -86,6 +87,12 @@ const EN = {
   again: 'R   Walk the road again',
   soundOn: 'Sound on',
   soundOff: 'Sound off',
+  mouse: 'Mouse',
+  mouseOn: 'locked',
+  mouseOff: 'free',
+  mouseNo: 'cannot be locked in this window',
+  mouseBlocked:
+    'This window does not allow mouse lock. Open Wayfarer.html in Chrome or Edge.\nHere you can turn by moving the cursor to the edge of the picture.',
   quality: 'Graphics',
   low: 'low',
   medium: 'medium',
@@ -108,6 +115,7 @@ const CS: typeof EN = {
     ['Tab', 'Průvodce'],
     ['M', 'Zvuk'],
     ['Q', 'Kvalita grafiky'],
+    ['C', 'Zamknout / uvolnit myš'],
   ],
   guide: 'Průvodce',
   guideTips: [
@@ -179,6 +187,12 @@ const CS: typeof EN = {
   again: 'R   Projít cestu znovu',
   soundOn: 'Zvuk zapnutý',
   soundOff: 'Zvuk vypnutý',
+  mouse: 'Myš',
+  mouseOn: 'uzamčená',
+  mouseOff: 'volná',
+  mouseNo: 'v tomto okně nejde uzamknout',
+  mouseBlocked:
+    'Toto okno nedovoluje uzamknout myš. Otevři Wayfarer.html v Chromu nebo Edgi.\nTady se otáčíš tak, že kurzorem najedeš k okraji obrazu.',
   quality: 'Grafika',
   low: 'nízká',
   medium: 'střední',

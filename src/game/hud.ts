@@ -37,6 +37,9 @@ export class Hud {
   private dead = el('div', 'dead', 'screen');
   private win = el('div', 'win', 'screen');
   private toastEl = el('div', 'toast');
+  private noticeEl = el('div', 'notice');
+  private noticeKey: Key | null = null;
+  private noticeT = 0;
   private hintKey: Key | null = null;
   private hintT = 0;
   private hintPr = 0;
@@ -51,6 +54,7 @@ export class Hud {
   private titleKeys: [Key, Key] | null = null;
   private stats: [number, number, number] | null = null;
   quality = 'high';
+  mouse: 'on' | 'off' | 'blocked' = 'on';
   constructor() {
     this.root.append(
       this.obj,
@@ -65,6 +69,7 @@ export class Hud {
       this.win,
       this.menu,
       this.toastEl,
+      this.noticeEl,
     );
     this.texts();
   }
@@ -72,10 +77,11 @@ export class Hud {
   /** Rebuilds every label, used at start and after a language switch. */
   texts() {
     const t = T();
-    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'title' ? t.begin : t.resume}</div><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
+    this.menu.innerHTML = `<h1>${this.menuMode === 'title' ? 'WAYFARER' : t.paused.toUpperCase()}</h1><div class="rule"></div><div class="sub caps">${this.menuMode === 'title' ? t.tagline : t.vale}</div><div class="go caps">${this.menuMode === 'title' ? t.begin : t.resume}</div><button id="mouse" type="button" tabindex="-1" class="${this.mouse === 'on' ? 'on' : ''}"><i></i>${t.mouse}: ${{ on: t.mouseOn, off: t.mouseOff, blocked: t.mouseNo }[this.mouse]}<kbd>C</kbd></button><div class="keys">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><div class="foot"><span>${t.toggleLang}</span><span>Q · ${t.quality}: ${t[this.quality as 'low']}</span>${this.menuMode === 'pause' ? `<span>R · ${t.restart}</span>` : ''}</div>`;
     this.guide.innerHTML = `<h2>${t.guide}</h2><div class="rule"></div><div class="keys" style="margin-top:0">${t.controls.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('')}</div><ul>${t.guideTips.map((x) => `<li>${x}</li>`).join('')}</ul>`;
     this.dead.innerHTML = `<h2>${t.dead}</h2><div class="rule"></div><p>${t.deadSub}</p>`;
     if (this.stats) this.showWin(...this.stats);
+    if (this.noticeKey) this.noticeEl.textContent = tr(this.noticeKey);
     this.renderObj();
     if (this.hintKey) this.hint.textContent = tr(this.hintKey);
     if (this.titleKeys) this.title.innerHTML = `<h2>${tr(this.titleKeys[0])}</h2><p>${tr(this.titleKeys[1])}</p>`;
@@ -131,6 +137,17 @@ export class Hud {
     this.hintPr = pr;
     this.hint.classList.add('show');
   }
+  notice(k: Key, secs: number) {
+    this.noticeKey = k;
+    this.noticeT = secs;
+    this.noticeEl.textContent = tr(k);
+    this.noticeEl.classList.add('show');
+  }
+  clearNotice() {
+    this.noticeKey = null;
+    this.noticeT = 0;
+    this.noticeEl.classList.remove('show');
+  }
   toast(s: string) {
     this.toastEl.textContent = s;
     this.toastEl.classList.add('show');
@@ -176,6 +193,7 @@ export class Hud {
       this.set('#compass b', 'left', `${(50 + x * 50).toFixed(1)}%`);
       b.classList.toggle('off', Math.abs(x) >= 1);
     }
+    if (this.noticeT > 0 && (this.noticeT -= dt) <= 0) this.clearNotice();
     if (this.hintT > 0 && (this.hintT -= dt) <= 0) this.hint.classList.remove('show');
     if (this.titleT > 0 && (this.titleT -= dt) <= 0) this.title.classList.remove('show');
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.toastEl.classList.remove('show');

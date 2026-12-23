@@ -116,6 +116,10 @@ export class Game implements Ctx {
   private ftN = 0;
   private touring = 0;
   locked = false;
+  private wantLock = true;
+  private lockBlocked = false;
+  private edgeX = 0;
+  private edgeY = 0;
   private W = 1;
   private H = 1;
   private pending: (() => void) | null = null;
@@ -129,6 +133,10 @@ export class Game implements Ctx {
     try {
       const q = localStorage.getItem('wayfarer.q');
       if (q && q in QUALITY) this.quality = q as Q;
+      if (localStorage.getItem('wayfarer.mouse') === 'off') {
+        this.wantLock = false;
+        this.hud.mouse = 'off';
+      }
     } catch {
       /* ignore */
     }
@@ -254,18 +262,16 @@ export class Game implements Ctx {
 
   // ---------------------------------------------------------------- input
   private input() {
-    const lock = () => {
-      try {
-        const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
-        p?.catch?.(() => {});
-      } catch {
-        /* mouse still works while over the page */
-      }
-    };
+    const lock = () => this.lockMouse();
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === this.canvas;
-      if (was && !this.locked && this.mode === 'play') this.pause();
+      if (this.locked) {
+        this.lockBlocked = false;
+        this.hud.mouse = 'on';
+        this.hud.clearNotice();
+      }
+      if (was && !this.locked && this.mode === 'play' && this.wantLock) this.pause();
     });
     addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousemove', (e) => {
@@ -273,8 +279,21 @@ export class Game implements Ctx {
         this.mdx += clamp(e.movementX, -300, 300);
         this.mdy += clamp(e.movementY, -300, 300);
       }
+      const push = (v: number, size: number) => {
+        const k = (v / size) * 2 - 1;
+        return Math.sign(k) * clamp((Math.abs(k) - 0.7) / 0.3, 0, 1);
+      };
+      this.edgeX = push(e.clientX, innerWidth);
+      this.edgeY = push(e.clientY, innerHeight);
+    });
+    document.addEventListener('mouseleave', () => {
+      this.edgeX = this.edgeY = 0;
     });
     addEventListener('mousedown', (e) => {
+      if ((e.target as Element | null)?.closest?.('#mouse')) {
+        this.toggleMouse();
+        return;
+      }
       this.audio.start();
       if (this.mode === 'title' || this.mode === 'pause') {
         lock();
@@ -289,7 +308,7 @@ export class Game implements Ctx {
         return;
       }
       if (this.mode !== 'play') return;
-      if (!this.locked) lock();
+      if (!this.locked && !this.lockBlocked) lock();
       if (e.button === 0) this.buffer = 0.28;
       if (e.button === 2) this.castFire();
     });
@@ -303,6 +322,7 @@ export class Game implements Ctx {
       }
       if (e.code === 'KeyM') this.hud.toast(this.audio.toggleMute() ? T().soundOff : T().soundOn);
       if (e.code === 'KeyQ') this.cycleQuality();
+      if (e.code === 'KeyC') this.toggleMouse();
       if (e.code === 'KeyR' && (this.mode === 'pause' || (this.mode === 'ending' && this.endT > 5))) {
         lock();
         this.restart();
@@ -336,6 +356,45 @@ export class Game implements Ctx {
       if (this.mode === 'play') this.pause();
     });
   }
+  /** Asks the browser to capture the mouse. Right after Esc it refuses for about a second, so a refusal is tried once more. */
+  private lockMouse(retry = true) {
+    if (!this.wantLock || this.locked) return;
+    const refused = () => {
+      if (!this.wantLock || this.locked) return;
+      if (retry) {
+        setTimeout(() => {
+          if (this.mode === 'play' || this.mode === 'dead') this.lockMouse(false);
+        }, 1400);
+        return;
+      }
+      if (!this.lockBlocked) this.hud.notice('mouseBlocked', 12);
+      this.lockBlocked = true;
+      this.hud.mouse = 'blocked';
+    };
+    try {
+      const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      p?.catch?.(refused);
+    } catch {
+      refused();
+    }
+  }
+  /** Switches between a captured mouse and a free cursor, in the menu or while playing. */
+  private toggleMouse() {
+    this.wantLock = !this.wantLock;
+    this.lockBlocked = false;
+    this.hud.clearNotice();
+    this.hud.mouse = this.wantLock ? 'on' : 'off';
+    try {
+      localStorage.setItem('wayfarer.mouse', this.hud.mouse);
+    } catch {
+      /* ignore */
+    }
+    if (!this.wantLock) {
+      if (this.locked) document.exitPointerLock();
+    } else if (this.mode === 'play') this.lockMouse();
+    this.hud.texts();
+    this.hud.toast(`${T().mouse}: ${T()[this.wantLock ? 'mouseOn' : 'mouseOff']}`);
+  }
   begin() {
     const first = this.mode === 'title';
     this.mode = 'play';
@@ -357,6 +416,7 @@ export class Game implements Ctx {
     this.keys.clear();
     this.guideOn = false;
     this.hud.showGuide(false);
+    this.hud.clearNotice();
     this.hud.showMenu('pause');
     this.audio.suspend(true);
   }
@@ -998,6 +1058,10 @@ export class Game implements Ctx {
   private movePlayer(dt: number, dt0: number) {
     const P = this.player,
       sens = 0.0021;
+    if (!this.locked) {
+      this.mdx += this.edgeX * 1100 * dt;
+      this.mdy += this.edgeY * 600 * dt;
+    }
     P.yaw -= this.mdx * sens;
     P.pitch = clamp(P.pitch - this.mdy * sens, -1.35, 1.35);
     const run = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.guideOn;
